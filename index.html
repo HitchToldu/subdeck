@@ -168,7 +168,7 @@
         <label>Videos per channel<select id="edPer"><option>3</option><option selected>5</option><option>10</option><option>20</option></select></label>
         <label>Max videos shown<select id="edLimit"><option>30</option><option selected>60</option><option>100</option></select></label>
       </div>
-      <div class="note">Costs about 1 quota unit per channel each refresh. Refreshes every 15 minutes at most.</div>
+      <div class="note">Costs about 1 quota unit per channel each refresh. Refreshes every 15 minutes, or less often for big columns so you stay under the daily limit.</div>
     </div>
 
     <div class="panel" id="pnlPlaylist" hidden>
@@ -429,7 +429,16 @@ async function enrich(items) {
 }
 
 /* ---------- columns ---------- */
-const colTTL = (col) => (col.type === "search" ? (+col.refreshHrs || 3) * HOUR : TTL[col.type]);
+// Auto-refresh spacing. Channel columns cost ~1 unit per channel, so big ones wait longer
+// (15 sec per channel: 487 subs → about every 2 hours) to stay well under 10,000 units a day.
+const colTTL = (col) => {
+  if (col.type === "search") return (+col.refreshHrs || 3) * HOUR;
+  if (col.type === "channels") {
+    const n = col.all ? (state.subs?.length || store.get("subs")?.list?.length || 0) : (col.channelIds || []).length;
+    return Math.max(TTL.channels, n * 15e3);
+  }
+  return TTL[col.type];
+};
 const colEl = (id) => document.getElementById("col-" + id);
 function setStatus(col, text, busy) {
   const el = colEl(col.id)?.querySelector(".col-status"); if (!el) return;
