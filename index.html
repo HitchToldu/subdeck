@@ -1006,7 +1006,15 @@ renderWelcome();
 window.addEventListener("resize", measureHeader);
 // Background refresh: only columns whose refresh time has passed, only while the tab is visible.
 // Sync first (it may bring in columns from another device), then refresh videos.
-const wake = async () => { if (!document.hidden && signedIn()) { await syncNow(); refreshAll(false); } };
+let syncNagged = false;
+const wake = async () => {
+  if (document.hidden || !signedIn()) return;
+  if (!state.drive && !syncNagged) { // signed in, but without the Drive permission sync needs
+    syncNagged = true;
+    showBanner("Sync is off on this device, so columns and watched marks won't match your other devices.", "Turn on sync", () => signIn(true));
+  }
+  await syncNow(); refreshAll(false);
+};
 setInterval(wake, 2 * MIN); // sync is cheap (Drive, not YouTube quota); refreshAll still respects each column's timer
 document.addEventListener("visibilitychange", wake);
 wake();
