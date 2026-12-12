@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SubDeck</title>
+<meta name="theme-color" content="#0f0f10">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+  :root {
+    --bg: #0f0f10; --panel: #18181b; --panel2: #222226; --line: #2e2e33;
+    --text: #ececef; --dim: #9a9aa3; --accent: #ff4d4d; --accent2: #ff7a59;
+    --radius: 12px; --colw: 340px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, select { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: #4a4a52; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.danger { color: #ff8a8a; }
+  input[type=text], input[type=search], select, textarea {
+    background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; width: 100%; color: var(--text); }
+  a { color: inherit; }
+
+  /* Header */
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+    border-bottom: 1px solid var(--line); background: var(--panel); flex-wrap: wrap; }
+  .brand { font-weight: 800; letter-spacing: .3px; }
+  .brand span { color: var(--accent); }
+  #chips { display: flex; gap: 6px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: none; }
+  #chips::-webkit-scrollbar { display: none; }
+  .chip { white-space: nowrap; padding: 4px 10px; border-radius: 999px; font-size: 13px;
+    background: var(--panel2); border: 1px solid var(--line); }
+  .chip.active { border-color: var(--accent); color: #fff; }
+  .actions { display: flex; gap: 6px; align-items: center; margin-left: auto; }
+  #quota { font-size: 12px; color: var(--dim); white-space: nowrap; }
+
+  #banner { padding: 8px 12px; background: #3a2414; color: #ffd9b8; display: flex; gap: 10px;
+    align-items: center; justify-content: space-between; }
+  #banner[hidden] { display: none; }
+
+  /* Deck */
+  #deck { display: flex; gap: 12px; padding: 12px; overflow-x: auto; overflow-y: hidden;
+    height: calc(100dvh - var(--headh, 52px)); scroll-snap-type: x proximity; }
+  .col { flex: 0 0 var(--colw); display: flex; flex-direction: column; min-height: 0;
+    background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); scroll-snap-align: start; }
+  .col-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 6px; }
+  .col-title { font-weight: 700; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .col-head button { padding: 3px 8px; }
+  .col-status { font-size: 12px; color: var(--dim); padding: 0 10px 6px; min-height: 18px; }
+  .col-status.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent2); margin-right: 6px; animation: pulse 1s infinite alternate; }
+  @keyframes pulse { from { opacity: .3 } to { opacity: 1 } }
+  .col-body { overflow-y: auto; flex: 1; padding: 0 8px 8px; }
+  .empty { color: var(--dim); padding: 16px 6px; text-align: center; }
+
+  .vid { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: 10px; text-decoration: none; }
+  .vid:hover { background: var(--panel2); }
+  .thumb { position: relative; aspect-ratio: 16/9; border-radius: 8px; overflow: hidden; background: #000; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badge { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.82); color: #fff;
+    font-size: 12px; padding: 1px 5px; border-radius: 4px; font-weight: 600; }
+  .badge.live { background: #cc0000; }
+  .badge.soon { background: #2563eb; }
+  .vt { font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .vc { color: var(--dim); font-size: 12px; }
+
+  /* Welcome */
+  #welcome { max-width: 560px; margin: 8vh auto; padding: 24px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: var(--radius); }
+  #welcome[hidden] { display: none; }
+  #welcome h1 { margin-top: 0; }
+  #welcome p { color: var(--dim); }
+
+  /* Player */
+  #player { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: flex; align-items: center;
+    justify-content: center; z-index: 50; padding: 16px; }
+  #player[hidden] { display: none; }
+  .pbox { width: min(1100px, 100%); background: var(--panel); border-radius: var(--radius); overflow: hidden; }
+  .pbar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+  #ptitle { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pframe { aspect-ratio: 16/9; background: #000; }
+  .pframe iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+  /* Dialogs */
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
+    width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  .dlg { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .dlg h2 { margin: 0; font-size: 18px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .row > label { flex: 1; min-width: 140px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg label { flex: 1; text-align: center; padding: 7px; cursor: pointer; }
+  .seg input { display: none; }
+  .seg label:has(input:checked) { background: var(--accent); color: #fff; font-weight: 600; }
+  .panel[hidden] { display: none; }
+  .sublist { max-height: 38dvh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .sub { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .sub:last-child { border-bottom: 0; }
+  .sub img { width: 24px; height: 24px; border-radius: 50%; }
+  .note { font-size: 12px; color: var(--dim); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .btns .spacer { flex: 1; }
+  .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+
+  @media (max-width: 700px) {
+    :root { --colw: calc(100vw - 24px); }
+    #chips { order: 3; flex-basis: 100%; }
+    #deck { scroll-snap-type: x mandatory; }
+    #player { padding: 0; }
+    .pbox { border-radius: 0; }
+  }
+</style>
+</head>
+<body>
+<header id="top">
+  <div class="brand">Sub<span>Deck</span></div>
+  <nav id="chips" aria-label="Columns"></nav>
+  <div class="actions">
+    <span id="quota" title="Estimated YouTube API units used today. Free limit is 10,000. Resets at midnight Pacific (2 AM Central)."></span>
+    <button id="btnAdd" title="Add a column">+ Column</button>
+    <button id="btnRefresh" title="Refresh all columns">⟳</button>
+    <button id="btnMenu" title="Settings">☰</button>
+  </div>
+</header>
+<div id="banner" hidden><span id="bannerText"></span><span><button id="bannerBtn"></button> <button id="bannerX" title="Dismiss">✕</button></span></div>
+
+<section id="welcome" hidden></section>
+<main id="deck"></main>
+
+<div id="player" hidden>
+  <div class="pbox">
+    <div class="pbar">
+      <span id="ptitle"></span>
+      <a id="pyt" target="_blank" rel="noopener">Open on YouTube</a>
+      <button id="pclose" title="Close (Esc)">✕</button>
+    </div>
+    <div class="pframe"><iframe id="pframe" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+  </div>
+</div>
+
+<!-- Column editor -->
+<dialog id="dlgEdit">
+  <form class="dlg" method="dialog" id="edForm">
+    <h2 id="edHeading">Add column</h2>
+    <div class="seg" role="radiogroup">
+      <label><input type="radio" name="type" value="channels" checked>Channels</label>
+      <label><input type="radio" name="type" value="playlist">Playlist</label>
+      <label><input type="radio" name="type" value="search">Search</label>
+    </div>
+    <div class="row"><label>Column name (optional)<input type="text" id="edTitle" placeholder="Auto"></label></div>
+
+    <div class="panel" id="pnlChannels">
+      <label class="check"><input type="checkbox" id="edAll"> All my subscriptions</label>
+      <div id="edPick">
+        <div class="row" style="margin:8px 0">
+          <input type="search" id="edFilter" placeholder="Filter channels…" style="flex:1">
+          <button type="button" id="edReloadSubs" title="Reload subscription list from YouTube">⟳</button>
+        </div>
+        <div class="sublist" id="edSubs"><div class="empty">Sign in to load your subscriptions.</div></div>
+        <div class="note" id="edCount"></div>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label>Videos per channel<select id="edPer"><option>3</option><option selected>5</option><option>10</option><option>20</option></select></label>
+        <label>Max videos shown<select id="edLimit"><option>30</option><option selected>60</option><option>100</option></select></label>
+      </div>
+      <div class="note">Costs about 1 quota unit per channel each refresh. Refreshes every 15 minutes at most.</div>
+    </div>
+
+    <div class="panel" id="pnlPlaylist" hidden>
+      <div class="row"><label>My playlists<select id="edMyPl"><option value="">— Choose —</option></select></label></div>
+      <div class="row"><label>…or paste a playlist link or ID<input type="text" id="edPlId" placeholder="https://www.youtube.com/playlist?list=…"></label></div>
+      <div class="row"><label>Order<select id="edPlOrder"><option value="playlist">Playlist order</option><option value="newest">Newest added first</option></select></label></div>
+    </div>
+
+    <div class="panel" id="pnlSearch" hidden>
+      <div class="row"><label>Search for<input type="text" id="edQuery" placeholder="e.g. pokemon tcg pulls"></label></div>
+      <div class="row">
+        <label>Sort<select id="edOrder"><option value="date">Upload date</option><option value="relevance">Relevance</option><option value="viewCount">View count</option><option value="rating">Rating</option></select></label>
+        <label>Uploaded<select id="edWithin"><option value="0">Any time</option><option value="1">Today</option><option value="7">This week</option><option value="30">This month</option><option value="365">This year</option></select></label>
+      </div>
+      <div class="row">
+        <label>Length<select id="edDuration"><option value="any">Any</option><option value="short">Under 4 min</option><option value="medium">4–20 min</option><option value="long">Over 20 min</option></select></label>
+        <label>Refresh every<select id="edRefresh"><option value="1">1 hour</option><option value="3" selected>3 hours</option><option value="6">6 hours</option><option value="12">12 hours</option><option value="24">24 hours</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="edHd"> HD only</label>
+      <div class="note">Each search refresh costs 100 quota units (of 10,000 per day).</div>
+    </div>
+
+    <div class="row"><label>Hide short videos<select id="edMin"><option value="0">Show all</option><option value="61">Hide under 1 min</option><option value="181">Hide under 3 min (most Shorts)</option></select></label></div>
+
+    <div class="btns">
+      <button type="button" class="danger" id="edDelete">Delete</button>
+      <button type="button" id="edLeft" title="Move left">◀</button>
+      <button type="button" id="edRight" title="Move right">▶</button>
+      <span class="spacer"></span>
+      <button type="button" id="edCancel">Cancel</button>
+      <button type="button" class="primary" id="edSave">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Settings -->
+<dialog id="dlgMenu">
+  <div class="dlg">
+    <h2>Settings</h2>
+    <div class="row"><span id="mnAccount" style="flex:1"></span><button id="mnSign"></button></div>
+    <div class="row"><label>Play videos in<select id="mnPlay"><option value="deck">The deck (pop-up player)</option><option value="youtube">YouTube (app on phone)</option></select></label></div>
+    <div class="row"><label>Google OAuth Client ID<input type="text" id="mnClient" placeholder="xxxx.apps.googleusercontent.com"></label></div>
+    <div class="note">Columns are saved in this browser. To copy them to your phone (or back them up), export here and import on the other device.</div>
+    <div class="btns" style="justify-content:flex-start">
+      <button id="mnExport">Export columns</button>
+      <button id="mnImport">Import columns</button>
+      <input type="file" id="mnFile" accept="application/json,.json" hidden>
+      <button id="mnClear" class="danger">Clear saved videos</button>
+    </div>
+    <div class="btns"><button id="mnClose" class="primary">Done</button></div>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+/* ============================================================
+   SubDeck v1. Columns of YouTube videos from your subscriptions,
+   playlists, and searches. No build step, no server.
+   Paste your OAuth Client ID below, or enter it in Settings.
+   ============================================================ */
+const DEFAULT_CLIENT_ID = "401259407977-chsj23krtmunv3mgen25u3hn0eq5k4rq.apps.googleusercontent.com";
+const SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
+const API = "https://www.googleapis.com/youtube/v3/";
+const MIN = 60e3, HOUR = 3600e3;
+const TTL = { channels: 15 * MIN, playlist: 30 * MIN, subs: 24 * HOUR };
+
+const $ = (s) => document.querySelector(s);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("sd." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("sd." + k, JSON.stringify(v)); } catch (e) { console.warn("storage", e); } },
+  del(k) { try { localStorage.removeItem("sd." + k); } catch {} },
+};
+
+const isTouch = matchMedia("(pointer: coarse)").matches;
+const state = {
+  settings: Object.assign({ clientId: DEFAULT_CLIENT_ID, playIn: isTouch ? "youtube" : "deck" }, store.get("settings", {})),
+  columns: store.get("columns", []),
+  token: null, tokenExp: 0, subs: null, playlists: null,
+};
+try { const t = JSON.parse(sessionStorage.getItem("sd.token") || "null"); if (t && t.e > Date.now()) { state.token = t.t; state.tokenExp = t.e; } } catch {}
+
+class AuthNeeded extends Error { constructor() { super("Sign-in needed"); } }
+class QuotaError extends Error { constructor() { super("Daily quota reached"); } }
+
+/* ---------- helpers ---------- */
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const decodeEntities = (s) => { const t = document.createElement("textarea"); t.innerHTML = s; return t.value; };
+const newId = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+function ago(iso) {
+  const s = (Date.now() - Date.parse(iso)) / 1000;
+  if (isNaN(s)) return "";
+  if (s < 0) return "upcoming";
+  for (const [n, l] of [[31536000, "y"], [2592000, "mo"], [604800, "w"], [86400, "d"], [3600, "h"], [60, "m"]])
+    if (s >= n) return Math.floor(s / n) + l + " ago";
+  return "just now";
+}
+function parseDur(iso) {
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso || "");
+  if (!m) return 0;
+  return (+m[1] || 0) * 86400 + (+m[2] || 0) * 3600 + (+m[3] || 0) * 60 + (+m[4] || 0);
+}
+function fmtDur(s) {
+  if (!s) return "";
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0");
+}
+const fmtNum = (n) => new Intl.NumberFormat("en", { notation: "compact" }).format(n);
+const signedIn = () => !!state.token && Date.now() < state.tokenExp;
+const saveColumns = () => store.set("columns", state.columns);
+const saveSettings = () => store.set("settings", state.settings);
+
+/* ---------- quota (Google resets at midnight Pacific) ---------- */
+const ptDay = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+function addQuota(n) {
+  const q = store.get("quota", {}); const d = ptDay();
+  if (q.day !== d) { q.day = d; q.used = 0; }
+  q.used += n; store.set("quota", q); renderQuota();
+}
+function renderQuota() {
+  const q = store.get("quota", {});
+  const used = q.day === ptDay() ? q.used : 0;
+  $("#quota").textContent = used ? `${fmtNum(used)}/10K` : "";
+}
+
+/* ---------- auth (Google Identity Services token flow) ---------- */
+let tokenClient = null, pendingAuth = [];
+function initAuth() {
+  if (!window.google?.accounts?.oauth2 || !state.settings.clientId) return false;
+  tokenClient = google.accounts.oauth2.initTokenClient({
+    client_id: state.settings.clientId,
+    scope: SCOPE,
+    callback: (resp) => {
+      const waiters = pendingAuth; pendingAuth = [];
+      if (resp.error) { waiters.forEach((w) => w.reject(new Error(resp.error))); return; }
+      state.token = resp.access_token;
+      state.tokenExp = Date.now() + (Number(resp.expires_in) - 60) * 1000;
+      try { sessionStorage.setItem("sd.token", JSON.stringify({ t: state.token, e: state.tokenExp })); } catch {}
+      store.set("hasSignedIn", true);
+      waiters.forEach((w) => w.resolve(state.token));
+    },
+    error_callback: (err) => { const w = pendingAuth; pendingAuth = []; w.forEach((x) => x.reject(new Error(err?.type || "Sign-in cancelled"))); },
+  });
+  return true;
+}
+function requestToken() {
+  return new Promise((resolve, reject) => {
+    if (!tokenClient && !initAuth()) return reject(new Error(state.settings.clientId ? "Google sign-in is still loading. Try again in a moment." : "Add your Client ID in Settings first."));
+    pendingAuth.push({ resolve, reject });
+    if (pendingAuth.length === 1) tokenClient.requestAccessToken({ prompt: store.get("hasSignedIn") ? "" : "consent" });
+  });
+}
+async function signIn() {
+  try { await requestToken(); hideBanner(); renderWelcome(); refreshAll(false); }
+  catch (e) { showBanner("Sign-in didn't finish: " + e.message); }
+}
+function signOut() {
+  if (state.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.token, () => {});
+  state.token = null; state.tokenExp = 0;
+  try { sessionStorage.removeItem("sd.token"); } catch {}
+  store.del("hasSignedIn");
+  renderWelcome(); renderMenu();
+}
+
+/* ---------- YouTube API ---------- */
+async function yt(path, params, cost = 1) {
+  if (!signedIn()) throw new AuthNeeded();
+  const r = await fetch(API + path + "?" + new URLSearchParams(params), { headers: { Authorization: "Bearer " + state.token } });
+  addQuota(cost);
+  if (r.status === 401) { state.token = null; throw new AuthNeeded(); }
+  if (!r.ok) {
+    let body = {}; try { body = await r.json(); } catch {}
+    const reason = body?.error?.errors?.[0]?.reason || "";
+    if (r.status === 403 && /quota|rateLimit/i.test(reason)) throw new QuotaError();
+    const e = new Error(body?.error?.message || "HTTP " + r.status); e.status = r.status; throw e;
+  }
+  return r.json();
+}
+// Run fn over items with limited concurrency. One bad channel never stalls the column.
+async function pool(items, limit, fn) {
+  const out = new Array(items.length); let i = 0;
+  async function worker() {
+    while (i < items.length) {
+      const k = i++;
+      try { out[k] = await fn(items[k]); }
+      catch (e) { if (e instanceof AuthNeeded || e instanceof QuotaError) throw e; console.warn("skipped", items[k], e.message); out[k] = null; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+async function loadSubs(force) {
+  const c = store.get("subs");
+  if (!force && c && Date.now() - c.at < TTL.subs) return (state.subs = c.list);
+  const list = []; let pageToken = "";
+  do {
+    const d = await yt("subscriptions", { part: "snippet", mine: "true", maxResults: 50, order: "alphabetical", ...(pageToken && { pageToken }) });
+    for (const it of d.items || []) list.push({ id: it.snippet.resourceId.channelId, title: it.snippet.title, thumb: it.snippet.thumbnails?.default?.url || "" });
+    pageToken = d.nextPageToken || "";
+  } while (pageToken);
+  store.set("subs", { at: Date.now(), list });
+  return (state.subs = list);
+}
+async function loadMyPlaylists() {
+  if (state.playlists) return state.playlists;
+  const list = []; let pageToken = "";
+  do {
+    const d = await yt("playlists", { part: "snippet,contentDetails", mine: "true", maxResults: 50, ...(pageToken && { pageToken }) });
+    for (const p of d.items || []) list.push({ id: p.id, title: p.snippet.title, count: p.contentDetails?.itemCount || 0 });
+    pageToken = d.nextPageToken || "";
+  } while (pageToken);
+  return (state.playlists = list);
+}
+function fromPlaylistItem(it) {
+  const s = it.snippet || {}; const id = it.contentDetails?.videoId || s.resourceId?.videoId;
+  if (!id || s.title === "Private video" || s.title === "Deleted video") return null;
+  return {
+    id, title: s.title, channel: s.videoOwnerChannelTitle || s.channelTitle, channelId: s.videoOwnerChannelId || s.channelId,
+    published: it.contentDetails?.videoPublishedAt || s.publishedAt, added: s.publishedAt,
+    thumb: s.thumbnails?.medium?.url || s.thumbnails?.default?.url || "",
+  };
+}
+async function channelUploads(channelId, n) {
+  // A channel's uploads playlist ID is its channel ID with "UC" swapped for "UU".
+  const d = await yt("playlistItems", { part: "snippet,contentDetails", playlistId: "UU" + channelId.slice(2), maxResults: n });
+  return (d.items || []).map(fromPlaylistItem).filter(Boolean);
+}
+async function playlistVideos(col) {
+  const d = await yt("playlistItems", { part: "snippet,contentDetails", playlistId: col.playlistId, maxResults: 50 });
+  let items = (d.items || []).map(fromPlaylistItem).filter(Boolean);
+  if (col.plOrder === "newest") items.sort((a, b) => String(b.added).localeCompare(String(a.added)));
+  return items;
+}
+async function searchVideos(col) {
+  const f = col.filters || {};
+  const p = { part: "snippet", type: "video", q: col.query, maxResults: 25, order: f.order || "date" };
+  if (f.duration && f.duration !== "any") p.videoDuration = f.duration;
+  if (f.hd) p.videoDefinition = "high";
+  if (+f.within) p.publishedAfter = new Date(Date.now() - f.within * 864e5).toISOString();
+  const d = await yt("search", p, 100);
+  return (d.items || []).filter((it) => it.id?.videoId).map((it) => ({
+    id: it.id.videoId, title: decodeEntities(it.snippet.title), channel: decodeEntities(it.snippet.channelTitle),
+    channelId: it.snippet.channelId, published: it.snippet.publishedAt, thumb: it.snippet.thumbnails?.medium?.url || "",
+  }));
+}
+// Adds duration, views, live status. Also drops videos that are private or removed.
+async function enrich(items) {
+  const ids = [...new Set(items.map((v) => v.id))]; const map = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    const d = await yt("videos", { part: "contentDetails,statistics,snippet", id: ids.slice(i, i + 50).join(","), maxResults: 50 });
+    for (const v of d.items || []) map[v.id] = {
+      dur: parseDur(v.contentDetails?.duration), views: +v.statistics?.viewCount || 0,
+      live: v.snippet?.liveBroadcastContent || "none",
+      published: v.snippet?.publishedAt,
+    };
+  }
+  const seen = new Set();
+  return items.filter((v) => map[v.id] && !seen.has(v.id) && seen.add(v.id)).map((v) => ({ ...v, ...map[v.id], published: v.published || map[v.id].published }));
+}
+
+/* ---------- columns ---------- */
+const colTTL = (col) => (col.type === "search" ? (+col.refreshHrs || 3) * HOUR : TTL[col.type]);
+const colEl = (id) => document.getElementById("col-" + id);
+function setStatus(col, text, busy) {
+  const el = colEl(col.id)?.querySelector(".col-status"); if (!el) return;
+  el.textContent = text; el.classList.toggle("busy", !!busy);
+}
+const loading = new Set();
+async function loadColumn(col, force) {
+  const cached = store.get("col." + col.id);
+  if (!force && cached && Date.now() - cached.at < colTTL(col)) return;
+  if (loading.has(col.id)) return;
+  if (!signedIn()) { setStatus(col, cached ? "Saved " + ago(new Date(cached.at).toISOString()) + " · sign in to refresh" : "Sign in to load"); return; }
+  loading.add(col.id);
+  setStatus(col, "Loading…", true);
+  try {
+    let items;
+    if (col.type === "channels") {
+      const ids = col.all ? (await loadSubs()).map((s) => s.id) : col.channelIds || [];
+      let done = 0;
+      const lists = await pool(ids, 6, async (cid) => {
+        const r = await channelUploads(cid, +col.perChannel || 5);
+        setStatus(col, `Loading ${++done} of ${ids.length} channels…`, true);
+        return r;
+      });
+      items = lists.flat().filter(Boolean).sort((a, b) => String(b.published).localeCompare(String(a.published)));
+      items = items.slice(0, (+col.limit || 60) * 2); // extra headroom before Shorts filter
+    } else if (col.type === "playlist") items = await playlistVideos(col);
+    else items = await searchVideos(col);
+
+    items = await enrich(items);
+    if (+col.minDur) items = items.filter((v) => v.live !== "none" || v.dur >= +col.minDur);
+    if (col.type === "channels") items = items.slice(0, +col.limit || 60);
+
+    const rec = { at: Date.now(), items };
+    store.set("col." + col.id, rec);
+    renderItems(col, items);
+    setStatus(col, "Updated just now");
+  } catch (e) { handleErr(e, col); }
+  finally { loading.delete(col.id); }
+}
+function handleErr(e, col) {
+  if (e instanceof AuthNeeded) { showBanner("Your Google session ended (they last about an hour).", "Continue", signIn); setStatus(col, "Sign in to refresh"); }
+  else if (e instanceof QuotaError) { showBanner("Today's YouTube quota is used up. Saved videos still show. It resets at 2 AM Central."); setStatus(col, "Quota reached · showing saved"); }
+  else setStatus(col, "Couldn't load: " + e.message);
+}
+async function refreshAll(force) {
+  for (const col of state.columns) await loadColumn(col, force); // one column at a time, gentle on quota
+}
+
+/* ---------- rendering ---------- */
+function renderDeck() {
+  const deck = $("#deck"), chips = $("#chips");
+  deck.innerHTML = ""; chips.innerHTML = "";
+  if (!state.columns.length) {
+    deck.innerHTML = `<div class="empty" style="margin:auto">No columns yet. Tap <b>+ Column</b> to add one.</div>`;
+  }
+  for (const col of state.columns) {
+    const sec = document.createElement("section");
+    sec.className = "col"; sec.id = "col-" + col.id; sec.dataset.id = col.id;
+    sec.innerHTML = `<div class="col-head"><div class="col-title" title="${esc(col.title)}">${esc(col.title)}</div>
+      <button data-act="refresh" title="Refresh now">⟳</button><button data-act="edit" title="Edit column">✎</button></div>
+      <div class="col-status"></div><div class="col-body"></div>`;
+    deck.append(sec);
+    const chip = document.createElement("button");
+    chip.className = "chip"; chip.textContent = col.title; chip.dataset.id = col.id;
+    chips.append(chip);
+    const cached = store.get("col." + col.id);
+    if (cached) { renderItems(col, cached.items); setStatus(col, "Saved " + ago(new Date(cached.at).toISOString())); }
+    else { renderItems(col, null); if (!signedIn()) setStatus(col, "Sign in to load"); }
+  }
+  observeChips();
+  measureHeader();
+}
+function renderItems(col, items) {
+  const body = colEl(col.id)?.querySelector(".col-body"); if (!body) return;
+  if (!items) { body.innerHTML = `<div class="empty">Nothing loaded yet.</div>`; return; }
+  if (!items.length) { body.innerHTML = `<div class="empty">No videos found.</div>`; return; }
+  body.innerHTML = items.map((v) => {
+    const badge = v.live === "live" ? `<span class="badge live">LIVE</span>`
+      : v.live === "upcoming" ? `<span class="badge soon">UPCOMING</span>`
+      : v.dur ? `<span class="badge">${fmtDur(v.dur)}</span>` : "";
+    const bits = [esc(v.channel), v.live === "upcoming" ? "" : ago(v.published), v.views ? fmtNum(v.views) + " views" : ""].filter(Boolean).join(" · ");
+    // Native title tooltips only: the browser owns them, so they can't pile up over the player.
+    return `<a class="vid" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener"
+      data-vid="${esc(v.id)}" data-title="${esc(v.title)}" title="${esc(v.title)}">
+      <div class="thumb"><img loading="lazy" alt="" src="${esc(v.thumb)}">${badge}</div>
+      <div class="meta"><div class="vt">${esc(v.title)}</div><div class="vc">${bits}</div></div></a>`;
+  }).join("");
+}
+let chipObserver;
+function observeChips() {
+  chipObserver?.disconnect();
+  chipObserver = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      const chip = $(`#chips .chip[data-id="${e.target.dataset.id}"]`);
+      if (chip) chip.classList.toggle("active", e.isIntersecting && e.intersectionRatio > 0.6);
+    }
+  }, { root: $("#deck"), threshold: [0, 0.6, 1] });
+  document.querySelectorAll(".col").forEach((c) => chipObserver.observe(c));
+}
+function measureHeader() {
+  const h = $("#top").offsetHeight + ($("#banner").hidden ? 0 : $("#banner").offsetHeight);
+  document.documentElement.style.setProperty("--headh", h + "px");
+}
+function renderWelcome() {
+  const w = $("#welcome");
+  if (!state.settings.clientId) {
+    w.hidden = false;
+    w.innerHTML = `<h1>Welcome to SubDeck</h1>
+      <p>One-time setup: paste the OAuth Client ID from your Google Cloud project.</p>
+      <div class="row"><input type="text" id="wClient" placeholder="xxxx.apps.googleusercontent.com" style="flex:1"><button class="primary" id="wSave">Save</button></div>`;
+    $("#wSave").onclick = () => {
+      const v = $("#wClient").value.trim(); if (!v) return;
+      state.settings.clientId = v; saveSettings(); tokenClient = null; renderWelcome();
+    };
+  } else if (!signedIn() && !state.columns.some((c) => store.get("col." + c.id))) {
+    w.hidden = false;
+    w.innerHTML = `<h1>Sign in</h1><p>SubDeck reads your subscriptions and playlists. It can't change anything on your account.</p>
+      <button class="primary" id="wSign">Sign in with Google</button>`;
+    $("#wSign").onclick = signIn;
+  } else {
+    w.hidden = true;
+    if (!signedIn()) showBanner("Showing saved videos.", "Sign in to refresh", signIn);
+  }
+  $("#deck").style.display = w.hidden ? "" : "none";
+  measureHeader();
+}
+
+/* ---------- banner ---------- */
+function showBanner(text, btnText, onClick) {
+  $("#bannerText").textContent = text;
+  const b = $("#bannerBtn"); b.hidden = !btnText; b.textContent = btnText || ""; b.onclick = onClick || null;
+  $("#banner").hidden = false; measureHeader();
+}
+function hideBanner() { $("#banner").hidden = true; measureHeader(); }
+$("#bannerX").onclick = hideBanner;
+
+/* ---------- player ---------- */
+function play(id, title) {
+  $("#ptitle").textContent = title; $("#pyt").href = "https://www.youtube.com/watch?v=" + encodeURIComponent(id);
+  $("#pframe").src = "https://www.youtube.com/embed/" + encodeURIComponent(id) + "?autoplay=1&rel=0";
+  $("#player").hidden = false;
+}
+function closePlayer() { $("#pframe").src = "about:blank"; $("#player").hidden = true; }
+$("#pclose").onclick = closePlayer;
+$("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#player").hidden) closePlayer(); });
+
+/* ---------- deck events ---------- */
+$("#deck").addEventListener("click", (e) => {
+  const vid = e.target.closest(".vid");
+  if (vid && state.settings.playIn === "deck") { e.preventDefault(); play(vid.dataset.vid, vid.dataset.title); return; }
+  const btn = e.target.closest("button[data-act]"); if (!btn) return;
+  const col = state.columns.find((c) => c.id === btn.closest(".col").dataset.id); if (!col) return;
+  if (btn.dataset.act === "refresh") loadColumn(col, true);
+  if (btn.dataset.act === "edit") openEditor(col);
+});
+$("#chips").addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip"); if (!chip) return;
+  colEl(chip.dataset.id)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
+});
+$("#btnRefresh").onclick = () => (signedIn() ? refreshAll(true) : signIn());
+$("#btnAdd").onclick = () => openEditor(null);
+
+/* ---------- column editor ---------- */
+let editing = null;
+const dlgEdit = $("#dlgEdit");
+function blankColumn() {
+  return { id: newId(), type: "channels", title: "", all: false, channelIds: [], channelNames: {}, perChannel: 5, limit: 60,
+    minDur: 0, playlistId: "", plOrder: "playlist", query: "", refreshHrs: 3, filters: { order: "date", duration: "any", hd: false, within: 0 } };
+}
+function openEditor(col) {
+  const isNew = !col;
+  editing = Object.assign(blankColumn(), col ? JSON.parse(JSON.stringify(col)) : {});
+  editing._new = isNew;
+  $("#edHeading").textContent = isNew ? "Add column" : "Edit column";
+  dlgEdit.querySelector(`input[name=type][value=${editing.type}]`).checked = true;
+  $("#edTitle").value = editing.autoTitle ? "" : editing.title || "";
+  $("#edAll").checked = !!editing.all;
+  $("#edPer").value = String(editing.perChannel); $("#edLimit").value = String(editing.limit);
+  $("#edPlId").value = editing.playlistId || ""; $("#edPlOrder").value = editing.plOrder;
+  $("#edQuery").value = editing.query || ""; $("#edOrder").value = editing.filters.order;
+  $("#edWithin").value = String(editing.filters.within || 0); $("#edDuration").value = editing.filters.duration;
+  $("#edHd").checked = !!editing.filters.hd; $("#edRefresh").value = String(editing.refreshHrs);
+  $("#edMin").value = String(editing.minDur || 0);
+  $("#edFilter").value = "";
+  ["#edDelete", "#edLeft", "#edRight"].forEach((s) => ($(s).hidden = isNew));
+  showPanel(); dlgEdit.showModal();
+}
+function showPanel() {
+  const t = dlgEdit.querySelector("input[name=type]:checked").value;
+  editing.type = t;
+  $("#pnlChannels").hidden = t !== "channels"; $("#pnlPlaylist").hidden = t !== "playlist"; $("#pnlSearch").hidden = t !== "search";
+  $("#edPick").hidden = $("#edAll").checked;
+  if (t === "channels" && !$("#edAll").checked) fillSubs(false);
+  if (t === "playlist") fillPlaylists();
+}
+dlgEdit.querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("change", showPanel));
+$("#edAll").addEventListener("change", showPanel);
+async function fillSubs(force) {
+  const box = $("#edSubs");
+  if (!signedIn() && !state.subs && !store.get("subs")) { box.innerHTML = `<div class="empty">Sign in to load your subscriptions.</div>`; return; }
+  try {
+    if (force || !state.subs) { box.innerHTML = `<div class="empty">Loading…</div>`; await loadSubs(force); }
+    renderSubList();
+  } catch (e) { box.innerHTML = `<div class="empty">${e instanceof AuthNeeded ? "Sign in to load your subscriptions." : esc(e.message)}</div>`; }
+}
+function renderSubList() {
+  const q = $("#edFilter").value.trim().toLowerCase();
+  const sel = new Set(editing.channelIds);
+  const list = (state.subs || []).filter((s) => !q || s.title.toLowerCase().includes(q));
+  $("#edSubs").innerHTML = list.length ? list.map((s) => `<label class="sub"><input type="checkbox" value="${esc(s.id)}" ${sel.has(s.id) ? "checked" : ""}>
+    <img loading="lazy" alt="" src="${esc(s.thumb)}"><span>${esc(s.title)}</span></label>`).join("") : `<div class="empty">No matches.</div>`;
+  $("#edCount").textContent = `${editing.channelIds.length} selected`;
+}
+$("#edFilter").addEventListener("input", renderSubList);
+$("#edReloadSubs").onclick = () => fillSubs(true);
+$("#edSubs").addEventListener("change", (e) => {
+  const cb = e.target; if (cb.type !== "checkbox") return;
+  const set = new Set(editing.channelIds);
+  if (cb.checked) { set.add(cb.value); const s = state.subs.find((x) => x.id === cb.value); if (s) editing.channelNames[cb.value] = s.title; }
+  else { set.delete(cb.value); delete editing.channelNames[cb.value]; }
+  editing.channelIds = [...set];
+  $("#edCount").textContent = `${editing.channelIds.length} selected`;
+});
+async function fillPlaylists() {
+  const sel = $("#edMyPl");
+  if (!signedIn()) return;
+  try {
+    const list = await loadMyPlaylists();
+    sel.innerHTML = `<option value="">— Choose —</option>` + list.map((p) => `<option value="${esc(p.id)}" ${p.id === editing.playlistId ? "selected" : ""}>${esc(p.title)} (${p.count})</option>`).join("");
+  } catch (e) { console.warn(e); }
+}
+$("#edMyPl").addEventListener("change", (e) => { if (e.target.value) $("#edPlId").value = e.target.value; });
+function parsePlaylistId(s) { const m = /[?&]list=([\w-]+)/.exec(s); return (m ? m[1] : s).trim(); }
+
+$("#edSave").onclick = () => {
+  const c = editing, t = c.type, typed = $("#edTitle").value.trim();
+  c.minDur = +$("#edMin").value;
+  if (t === "channels") {
+    c.all = $("#edAll").checked; c.perChannel = +$("#edPer").value; c.limit = +$("#edLimit").value;
+    if (!c.all && !c.channelIds.length) return alert("Pick at least one channel, or tick All my subscriptions.");
+    const names = Object.values(c.channelNames || {});
+    c.title = typed || (c.all ? "All subscriptions" : c.channelIds.length === 1 ? names[0] || "1 channel" : `${names[0] || "Channel"} + ${c.channelIds.length - 1} more`);
+  } else if (t === "playlist") {
+    c.playlistId = parsePlaylistId($("#edPlId").value); c.plOrder = $("#edPlOrder").value;
+    if (!c.playlistId) return alert("Choose a playlist or paste a playlist link.");
+    const opt = $("#edMyPl").selectedOptions[0];
+    c.title = typed || (opt && opt.value === c.playlistId ? opt.textContent.replace(/\s\(\d+\)$/, "") : "Playlist");
+  } else {
+    c.query = $("#edQuery").value.trim();
+    if (!c.query) return alert("Type something to search for.");
+    c.filters = { order: $("#edOrder").value, within: +$("#edWithin").value, duration: $("#edDuration").value, hd: $("#edHd").checked };
+    c.refreshHrs = +$("#edRefresh").value;
+    c.title = typed || `“${c.query}”`;
+  }
+  c.autoTitle = !typed;
+  delete c._new;
+  const i = state.columns.findIndex((x) => x.id === c.id);
+  if (i >= 0) state.columns[i] = c; else state.columns.push(c);
+  store.del("col." + c.id);
+  saveColumns(); dlgEdit.close(); renderDeck(); renderWelcome();
+  loadColumn(c, true);
+  setTimeout(() => colEl(c.id)?.scrollIntoView({ behavior: "smooth", inline: "start" }), 50);
+};
+$("#edCancel").onclick = () => dlgEdit.close();
+$("#edDelete").onclick = () => {
+  if (!confirm(`Delete the column “${editing.title}”?`)) return;
+  state.columns = state.columns.filter((x) => x.id !== editing.id);
+  store.del("col." + editing.id); saveColumns(); dlgEdit.close(); renderDeck();
+};
+function moveCol(dir) {
+  const i = state.columns.findIndex((x) => x.id === editing.id), j = i + dir;
+  if (i < 0 || j < 0 || j >= state.columns.length) return;
+  [state.columns[i], state.columns[j]] = [state.columns[j], state.columns[i]];
+  saveColumns(); renderDeck();
+}
+$("#edLeft").onclick = () => moveCol(-1);
+$("#edRight").onclick = () => moveCol(1);
+
+/* ---------- settings ---------- */
+const dlgMenu = $("#dlgMenu");
+function renderMenu() {
+  $("#mnAccount").textContent = signedIn() ? "Signed in with Google" : "Not signed in";
+  $("#mnSign").textContent = signedIn() ? "Sign out" : "Sign in";
+  $("#mnPlay").value = state.settings.playIn; $("#mnClient").value = state.settings.clientId || "";
+}
+$("#btnMenu").onclick = () => { renderMenu(); dlgMenu.showModal(); };
+$("#mnSign").onclick = () => { dlgMenu.close(); signedIn() ? signOut() : signIn(); };
+$("#mnPlay").onchange = (e) => { state.settings.playIn = e.target.value; saveSettings(); };
+$("#mnClient").onchange = (e) => { state.settings.clientId = e.target.value.trim(); saveSettings(); tokenClient = null; renderWelcome(); };
+$("#mnClose").onclick = () => dlgMenu.close();
+$("#mnExport").onclick = () => {
+  const blob = new Blob([JSON.stringify({ app: "SubDeck", version: 1, columns: state.columns, settings: { playIn: state.settings.playIn, clientId: state.settings.clientId } }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "subdeck-columns.json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("#mnImport").onclick = () => $("#mnFile").click();
+$("#mnFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (!Array.isArray(data.columns)) throw new Error("That file has no columns in it.");
+    if (!confirm(`Replace your ${state.columns.length} column(s) with ${data.columns.length} from the file?`)) return;
+    state.columns = data.columns;
+    if (data.settings?.clientId && !state.settings.clientId) state.settings.clientId = data.settings.clientId;
+    saveColumns(); saveSettings(); dlgMenu.close(); renderDeck(); renderWelcome(); refreshAll(false);
+  } catch (err) { alert("Import failed: " + err.message); }
+  e.target.value = "";
+};
+$("#mnClear").onclick = () => {
+  if (!confirm("Clear saved videos? Your columns stay; videos reload on the next refresh.")) return;
+  for (const c of state.columns) store.del("col." + c.id);
+  store.del("subs"); state.subs = null; renderDeck();
+};
+
+/* ---------- startup ---------- */
+renderQuota();
+renderDeck();
+renderWelcome();
+window.addEventListener("resize", measureHeader);
+// Background refresh: only columns whose refresh time has passed, only while the tab is visible.
+setInterval(() => { if (!document.hidden && signedIn()) refreshAll(false); }, 5 * MIN);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && signedIn()) refreshAll(false); });
+if (signedIn()) refreshAll(false);
+</script>
+</body>
+</html>
