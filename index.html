@@ -75,6 +75,7 @@
   .card.watched .wbtn { background: #1f7a3a; border-color: #1f7a3a; }
   @media (pointer: coarse) { .wbtn { opacity: 1; } }
   .cnt { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .more { width: 100%; margin: 6px 0 4px; padding: 10px; }
   #btnShow.on { border-color: var(--accent); }
 
   /* Welcome */
@@ -175,10 +176,11 @@
         <div class="note" id="edCount"></div>
       </div>
       <div class="row" style="margin-top:8px">
-        <label>Videos per channel<select id="edPer"><option>3</option><option selected>5</option><option>10</option><option>20</option></select></label>
-        <label>Max videos shown<select id="edLimit"><option>30</option><option selected>60</option><option>100</option></select></label>
+        <label>Videos per channel<select id="edPer"><option>3</option><option selected>5</option><option>10</option><option>20</option><option value="all">Whole channel (every upload)</option></select></label>
+        <label id="edLimitWrap">Max videos shown<select id="edLimit"><option>30</option><option selected>60</option><option>100</option><option>200</option></select></label>
+        <label>Order<select id="edChOrder"><option value="newest">Newest first</option><option value="oldest">Oldest first</option></select></label>
       </div>
-      <div class="note">Costs about 1 quota unit per channel each refresh. Refreshes every 15 minutes, or less often for big columns so you stay under the daily limit.</div>
+      <div class="note" id="edChNote"></div>
     </div>
 
     <div class="panel" id="pnlPlaylist" hidden>
@@ -219,9 +221,11 @@
   <div class="dlg">
     <h2>Settings</h2>
     <div class="row"><span id="mnAccount" style="flex:1"></span><button id="mnSign"></button></div>
+    <div class="row"><span id="mnSync" style="flex:1"></span><button id="mnSyncBtn">Sync now</button></div>
+    <div class="note">Columns and watched marks sync between your devices through a hidden SubDeck folder in your Google Drive. SubDeck can't see any of your other Drive files.</div>
     <div class="row"><label>Play videos in<select id="mnPlay"><option value="deck">The deck (pop-up player)</option><option value="youtube">YouTube (app on phone)</option></select></label></div>
     <div class="row"><label>Google OAuth Client ID<input type="text" id="mnClient" placeholder="xxxx.apps.googleusercontent.com"></label></div>
-    <div class="note">Columns and watched marks are saved in this browser. To copy them to your phone (or back them up), export here and import on the other device. Importing adds the other device's watched marks to this one's.</div>
+    <div class="note">Backup: export saves your columns and watched marks to a file; importing one adds its watched marks to this device's.</div>
     <div class="btns" style="justify-content:flex-start">
       <button id="mnExport">Export columns</button>
       <button id="mnImport">Import columns</button>
@@ -240,7 +244,10 @@
    Paste your OAuth Client ID below, or enter it in Settings.
    ============================================================ */
 const DEFAULT_CLIENT_ID = "401259407977-chsj23krtmunv3mgen25u3hn0eq5k4rq.apps.googleusercontent.com";
-const SCOPE = "https://www.googleapis.com/auth/youtube.readonly";
+// drive.appdata = a hidden SubDeck-only folder in your Drive. It can't see any of your other files.
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+const SCOPE = "https://www.googleapis.com/auth/youtube.readonly " + DRIVE_SCOPE;
+const SCOPE_VERSION = 2; // bump when SCOPE changes so returning users see the consent screen again
 const API = "https://www.googleapis.com/youtube/v3/";
 const MIN = 60e3, HOUR = 3600e3;
 const TTL = { channels: 15 * MIN, playlist: 30 * MIN, subs: 24 * HOUR };
@@ -248,7 +255,7 @@ const TTL = { channels: 15 * MIN, playlist: 30 * MIN, subs: 24 * HOUR };
 const $ = (s) => document.querySelector(s);
 const store = {
   get(k, d) { try { const v = localStorage.getItem("sd." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("sd." + k, JSON.stringify(v)); } catch (e) { console.warn("storage", e); } },
+  set(k, v) { try { localStorage.setItem("sd." + k, JSON.stringify(v)); return true; } catch (e) { console.warn("storage", e); return false; } },
   del(k) { try { localStorage.removeItem("sd." + k); } catch {} },
 };
 
@@ -259,7 +266,10 @@ const state = {
   columns: store.get("columns", []),
   token: null, tokenExp: 0, subs: null, playlists: null,
 };
-try { const t = JSON.parse(sessionStorage.getItem("sd.token") || "null"); if (t && t.e > Date.now()) { state.token = t.t; state.tokenExp = t.e; } } catch {}
+state.unwatched = store.get("unwatched", {}); // videoId -> time un-marked (so other devices learn about it)
+state.drive = false;
+try { const t = JSON.parse(sessionStorage.getItem("sd.token") || "null"); if (t && t.e > Date.now()) { state.token = t.t; state.tokenExp = t.e; state.drive = !!t.d; } } catch {}
+if (store.get("columnsAt") == null) store.set("columnsAt", state.columns.length ? 1 : 0);
 
 class AuthNeeded extends Error { constructor() { super("Sign-in needed"); } }
 class QuotaError extends Error { constructor() { super("Daily quota reached"); } }
@@ -288,19 +298,129 @@ function fmtDur(s) {
 }
 const fmtNum = (n) => new Intl.NumberFormat("en", { notation: "compact" }).format(n);
 const signedIn = () => !!state.token && Date.now() < state.tokenExp;
-const saveColumns = () => store.set("columns", state.columns);
+const saveColumns = () => { store.set("columns", state.columns); store.set("columnsAt", Date.now()); syncSoon(); };
 const saveSettings = () => store.set("settings", state.settings);
 
 /* ---------- watched tracking (kept in this browser; YouTube's API doesn't share watch history) ---------- */
-(() => { // forget marks older than ~13 months so storage stays small
-  const cutoff = Date.now() - 400 * 864e5; let n = 0;
-  for (const [id, t] of Object.entries(state.watched)) if (t < cutoff) { delete state.watched[id]; n++; }
-  if (n) store.set("watched", state.watched);
+const MARK_KEEP = 3 * 365 * 864e5; // forget marks after ~3 years (whole-channel binges need long memory)
+(() => {
+  const cutoff = Date.now() - MARK_KEEP;
+  for (const k of ["watched", "unwatched"]) {
+    let n = 0; for (const [id, t] of Object.entries(state[k])) if (t < cutoff) { delete state[k][id]; n++; }
+    if (n) store.set(k, state[k]);
+  }
 })();
 const isWatched = (id) => !!state.watched[id];
+function saveMarks() { store.set("watched", state.watched); store.set("unwatched", state.unwatched); }
 function setWatched(ids, on) {
-  for (const id of [].concat(ids)) { if (on) state.watched[id] = Date.now(); else delete state.watched[id]; }
-  store.set("watched", state.watched); rerenderAll();
+  const now = Date.now();
+  for (const id of [].concat(ids)) {
+    if (on) { state.watched[id] = now; delete state.unwatched[id]; }
+    else { delete state.watched[id]; state.unwatched[id] = now; }
+  }
+  saveMarks(); rerenderAll(); syncSoon();
+}
+
+/* ---------- sync across devices (one small JSON file in Drive's hidden app folder) ---------- */
+const DRIVE = "https://www.googleapis.com/drive/v3/files", UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
+const SYNC_NAME = "subdeck-sync.json";
+const sync = { fileId: store.get("syncFileId", null), busy: false, again: false, timer: null, last: store.get("syncLast", 0), error: "" };
+async function gfetch(url, opts = {}) {
+  if (!signedIn()) throw new AuthNeeded();
+  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + state.token } });
+  if (r.status === 401) { state.token = null; throw new AuthNeeded(); }
+  if (!r.ok) { const e = new Error("Drive error " + r.status); e.status = r.status; throw e; }
+  return r;
+}
+async function readSyncFile(retry = true) {
+  if (!sync.fileId) {
+    const q = new URLSearchParams({ spaces: "appDataFolder", q: `name='${SYNC_NAME}'`, fields: "files(id)", orderBy: "createdTime", pageSize: "10" });
+    sync.fileId = (await (await gfetch(DRIVE + "?" + q)).json()).files?.[0]?.id || null;
+    store.set("syncFileId", sync.fileId);
+    if (!sync.fileId) return null;
+  }
+  try { return await (await gfetch(`${DRIVE}/${sync.fileId}?alt=media`)).json(); }
+  catch (e) { if (e.status === 404 && retry) { sync.fileId = null; return readSyncFile(false); } throw e; }
+}
+async function writeSyncFile(doc) {
+  const body = JSON.stringify(doc);
+  if (sync.fileId) {
+    try { await gfetch(`${UPLOAD}/${sync.fileId}?uploadType=media`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body }); return; }
+    catch (e) { if (e.status !== 404) throw e; sync.fileId = null; }
+  }
+  const fd = new FormData();
+  fd.append("metadata", new Blob([JSON.stringify({ name: SYNC_NAME, parents: ["appDataFolder"] })], { type: "application/json" }));
+  fd.append("file", new Blob([body], { type: "application/json" }));
+  sync.fileId = (await (await gfetch(`${UPLOAD}?uploadType=multipart&fields=id`, { method: "POST", body: fd })).json()).id;
+  store.set("syncFileId", sync.fileId);
+}
+// What a column's saved videos depend on (name and order don't need a re-download).
+const dataKey = (x) => JSON.stringify([x.type, x.all, x.channelIds, x.perChannel, x.limit, x.minDur, x.playlistId, x.plOrder, x.query, x.filters]);
+function adoptColumns(cols) { // columns edited on another device: drop stale saved videos, re-sort if only order changed
+  const before = Object.fromEntries(state.columns.map((c) => [c.id, c]));
+  for (const c of cols) {
+    const o = before[c.id]; if (!o) continue;
+    if (dataKey(o) !== dataKey(c)) dropCol(c.id);
+    else if (o.chOrder !== c.chOrder) { const r = getCol(c.id); if (r) { r.items.sort(byDate(c.chOrder === "oldest")); putCol(c.id, r); } }
+  }
+  state.columns = cols; store.set("columns", cols);
+}
+// Newest action wins per video, so marking on the phone and un-marking on the PC both carry over.
+function mergeRemote(doc) {
+  const res = { marks: false, columns: false }, cutoff = Date.now() - MARK_KEEP;
+  for (const [k, other] of [["watched", "unwatched"], ["unwatched", "watched"]]) {
+    for (const [id, t] of Object.entries(doc[k] || {})) {
+      if (t < cutoff || t <= (state.watched[id] || 0) || t <= (state.unwatched[id] || 0)) continue;
+      state[k][id] = t; delete state[other][id]; res.marks = true;
+    }
+  }
+  if (res.marks) saveMarks();
+  const remoteCols = Array.isArray(doc.columns) ? doc.columns : [];
+  if (!store.get("syncedOnce")) {
+    // First sync on this device: keep everything, the shared columns first, then any only this device had.
+    const ids = new Set(remoteCols.map((c) => c.id));
+    const merged = remoteCols.concat(state.columns.filter((c) => !ids.has(c.id)));
+    if (JSON.stringify(merged) !== JSON.stringify(state.columns)) {
+      adoptColumns(merged); store.set("columnsAt", Date.now()); res.columns = true;
+    }
+  } else if ((doc.columnsAt || 0) > (store.get("columnsAt") || 0)) {
+    adoptColumns(remoteCols); store.set("columnsAt", doc.columnsAt); res.columns = true;
+  }
+  return res;
+}
+function needsPush(r, d) {
+  if ((d.columnsAt || 0) !== (r.columnsAt || 0)) return true;
+  for (const k of ["watched", "unwatched"]) for (const [id, t] of Object.entries(d[k])) if ((r[k] || {})[id] !== t) return true;
+  return false;
+}
+function syncSoon() { clearTimeout(sync.timer); sync.timer = setTimeout(syncNow, 2500); }
+async function syncNow() {
+  if (!signedIn() || !state.drive) { renderSyncStatus(); return; }
+  if (sync.busy) { sync.again = true; return; }
+  sync.busy = true;
+  try {
+    const remote = await readSyncFile();
+    const res = remote ? mergeRemote(remote) : { marks: false, columns: false };
+    const doc = { app: "SubDeck", v: 1, columns: state.columns, columnsAt: store.get("columnsAt") || 0, watched: state.watched, unwatched: state.unwatched };
+    if (!remote || needsPush(remote, doc)) await writeSyncFile(doc);
+    store.set("syncedOnce", true);
+    sync.last = Date.now(); store.set("syncLast", sync.last); sync.error = "";
+    if (res.columns) { renderDeck(); renderWelcome(); refreshAll(false); }
+    else if (res.marks) rerenderAll();
+  } catch (e) {
+    if (!(e instanceof AuthNeeded)) { console.warn("sync", e); sync.error = e.message; }
+  } finally {
+    sync.busy = false; renderSyncStatus();
+    if (sync.again) { sync.again = false; syncSoon(); }
+  }
+}
+function renderSyncStatus() {
+  const el = document.getElementById("mnSync"); if (!el) return;
+  el.textContent = !signedIn() ? "Sync: sign in to sync"
+    : !state.drive ? "Sync: off (Drive permission not given)"
+    : sync.error ? "Sync: problem (" + sync.error + ")"
+    : sync.last ? "Sync: on · last synced " + ago(new Date(sync.last).toISOString()) : "Sync: on";
+  const b = document.getElementById("mnSyncBtn"); if (b) b.textContent = signedIn() && !state.drive ? "Turn on sync" : "Sync now";
 }
 
 /* ---------- quota (Google resets at midnight Pacific) ---------- */
@@ -328,28 +448,33 @@ function initAuth() {
       if (resp.error) { waiters.forEach((w) => w.reject(new Error(resp.error))); return; }
       state.token = resp.access_token;
       state.tokenExp = Date.now() + (Number(resp.expires_in) - 60) * 1000;
-      try { sessionStorage.setItem("sd.token", JSON.stringify({ t: state.token, e: state.tokenExp })); } catch {}
-      store.set("hasSignedIn", true);
+      state.drive = google.accounts.oauth2.hasGrantedAllScopes(resp, DRIVE_SCOPE);
+      try { sessionStorage.setItem("sd.token", JSON.stringify({ t: state.token, e: state.tokenExp, d: state.drive })); } catch {}
+      store.set("hasSignedIn", SCOPE_VERSION);
       waiters.forEach((w) => w.resolve(state.token));
     },
     error_callback: (err) => { const w = pendingAuth; pendingAuth = []; w.forEach((x) => x.reject(new Error(err?.type || "Sign-in cancelled"))); },
   });
   return true;
 }
-function requestToken() {
+function requestToken(forceConsent) {
   return new Promise((resolve, reject) => {
     if (!tokenClient && !initAuth()) return reject(new Error(state.settings.clientId ? "Google sign-in is still loading. Try again in a moment." : "Add your Client ID in Settings first."));
     pendingAuth.push({ resolve, reject });
-    if (pendingAuth.length === 1) tokenClient.requestAccessToken({ prompt: store.get("hasSignedIn") ? "" : "consent" });
+    const quiet = !forceConsent && store.get("hasSignedIn") === SCOPE_VERSION;
+    if (pendingAuth.length === 1) tokenClient.requestAccessToken({ prompt: quiet ? "" : "consent" });
   });
 }
-async function signIn() {
-  try { await requestToken(); hideBanner(); renderWelcome(); refreshAll(false); }
-  catch (e) { showBanner("Sign-in didn't finish: " + e.message); }
+async function signIn(forceConsent) {
+  try {
+    await requestToken(forceConsent === true); hideBanner(); renderWelcome();
+    if (!state.drive) showBanner("Sync between devices is off because Drive access wasn't allowed.", "Turn on sync", () => signIn(true));
+    await syncNow(); refreshAll(false);
+  } catch (e) { showBanner("Sign-in didn't finish: " + e.message); }
 }
 function signOut() {
   if (state.token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(state.token, () => {});
-  state.token = null; state.tokenExp = 0;
+  state.token = null; state.tokenExp = 0; state.drive = false;
   try { sessionStorage.removeItem("sd.token"); } catch {}
   store.del("hasSignedIn");
   renderWelcome(); renderMenu();
@@ -418,12 +543,30 @@ async function channelUploads(channelId, n) {
   const d = await yt("playlistItems", { part: "snippet,contentDetails", playlistId: "UU" + channelId.slice(2), maxResults: n });
   return (d.items || []).map(fromPlaylistItem).filter(Boolean);
 }
-async function playlistVideos(col) {
-  const d = await yt("playlistItems", { part: "snippet,contentDetails", playlistId: col.playlistId, maxResults: 50 });
-  let items = (d.items || []).map(fromPlaylistItem).filter(Boolean);
+// Pages through a whole playlist, 50 videos (1 quota unit) per page. With `known`, stops at the first
+// video already saved, so refreshing a channel's full history only costs a page or so.
+const MAX_ITEMS = 20000;
+async function playlistAll(playlistId, known, onProgress) {
+  const out = []; let pageToken = "";
+  do {
+    const d = await yt("playlistItems", { part: "snippet,contentDetails", playlistId, maxResults: 50, ...(pageToken && { pageToken }) });
+    let hit = false;
+    for (const it of (d.items || []).map(fromPlaylistItem).filter(Boolean)) { if (known?.has(it.id)) { hit = true; break; } out.push(it); }
+    onProgress?.(out.length);
+    if (hit) break;
+    pageToken = d.nextPageToken || "";
+  } while (pageToken && out.length < MAX_ITEMS);
+  return out;
+}
+async function playlistVideos(col, onProgress) {
+  const items = await playlistAll(col.playlistId, null, onProgress);
   if (col.plOrder === "newest") items.sort((a, b) => String(b.added).localeCompare(String(a.added)));
   return items;
 }
+// Smaller records so long histories fit in the browser's storage (thumbnail is rebuilt from the ID).
+const slim = (v) => ({ id: v.id, title: v.title, channel: v.channel, published: v.published, dur: v.dur, views: v.views, live: v.live });
+const thumbOf = (v) => v.thumb || `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`;
+const byDate = (oldest) => (a, b) => oldest ? String(a.published).localeCompare(String(b.published)) : String(b.published).localeCompare(String(a.published));
 async function searchVideos(col) {
   const f = col.filters || {};
   const p = { part: "snippet", type: "video", q: col.query, maxResults: 25, order: f.order || "date" };
@@ -463,13 +606,18 @@ const colTTL = (col) => {
   return TTL[col.type];
 };
 const colEl = (id) => document.getElementById("col-" + id);
+// Each column's videos, kept in memory too so long lists aren't re-read from storage on every click.
+const colMem = {};
+const getCol = (id) => colMem[id] || (colMem[id] = store.get("col." + id));
+const putCol = (id, rec) => { colMem[id] = rec; return store.set("col." + id, rec); };
+const dropCol = (id) => { delete colMem[id]; store.del("col." + id); };
 function setStatus(col, text, busy) {
   const el = colEl(col.id)?.querySelector(".col-status"); if (!el) return;
   el.textContent = text; el.classList.toggle("busy", !!busy);
 }
 const loading = new Set();
 async function loadColumn(col, force) {
-  const cached = store.get("col." + col.id);
+  const cached = getCol(col.id);
   if (!force && cached && Date.now() - cached.at < colTTL(col)) return;
   if (loading.has(col.id)) return;
   if (!signedIn()) { setStatus(col, cached ? "Saved " + ago(new Date(cached.at).toISOString()) + " · sign in to refresh" : "Sign in to load"); return; }
@@ -477,6 +625,24 @@ async function loadColumn(col, force) {
   setStatus(col, "Loading…", true);
   try {
     let items;
+    if (col.type === "channels" && col.perChannel === "all") {
+      // Whole history of each channel. First load pages through everything; later loads only fetch what's new.
+      const prev = cached?.items || [], known = prev.length ? new Set(prev.map((v) => v.id)) : null;
+      const ids = (col.channelIds || []).slice(0, 10);
+      let fresh = [];
+      for (const cid of ids) {
+        fresh = fresh.concat(await playlistAll("UU" + cid.slice(2), known, (n) => setStatus(col, `Loading channel history… ${fresh.length + n} videos`, true)));
+      }
+      if (fresh.length) setStatus(col, `Getting details for ${fresh.length} videos…`, true);
+      fresh = (await enrich(fresh)).filter((v) => !+col.minDur || v.live !== "none" || v.dur >= +col.minDur).map(slim);
+      const seen = new Set();
+      items = fresh.concat(prev).filter((v) => !seen.has(v.id) && seen.add(v.id)).sort(byDate(col.chOrder === "oldest"));
+      const rec = { at: Date.now(), items };
+      if (!putCol(col.id, rec)) setStatus(col, `${items.length} videos is more than this browser can save offline; they'll reload each visit`);
+      else setStatus(col, fresh.length ? `Updated just now · ${fresh.length} new` : "Updated just now");
+      renderItems(col, items);
+      return;
+    }
     if (col.type === "channels") {
       const ids = col.all ? (await loadSubs()).map((s) => s.id) : col.channelIds || [];
       let done = 0;
@@ -487,15 +653,16 @@ async function loadColumn(col, force) {
       });
       items = lists.flat().filter(Boolean).sort((a, b) => String(b.published).localeCompare(String(a.published)));
       items = items.slice(0, (+col.limit || 60) * 2); // extra headroom before Shorts filter
-    } else if (col.type === "playlist") items = await playlistVideos(col);
+    } else if (col.type === "playlist") items = await playlistVideos(col, (n) => setStatus(col, `Loading playlist… ${n} videos`, true));
     else items = await searchVideos(col);
 
     items = await enrich(items);
     if (+col.minDur) items = items.filter((v) => v.live !== "none" || v.dur >= +col.minDur);
-    if (col.type === "channels") items = items.slice(0, +col.limit || 60);
+    if (col.type === "channels") items = items.slice(0, +col.limit || 60).sort(byDate(col.chOrder === "oldest"));
+    if (items.length > 200) items = items.map(slim);
 
     const rec = { at: Date.now(), items };
-    store.set("col." + col.id, rec);
+    putCol(col.id, rec);
     renderItems(col, items);
     setStatus(col, "Updated just now");
   } catch (e) { handleErr(e, col); }
@@ -527,7 +694,7 @@ function renderDeck() {
     const chip = document.createElement("button");
     chip.className = "chip"; chip.textContent = col.title; chip.dataset.id = col.id;
     chips.append(chip);
-    const cached = store.get("col." + col.id);
+    const cached = getCol(col.id);
     if (cached) { renderItems(col, cached.items); setStatus(col, "Saved " + ago(new Date(cached.at).toISOString())); }
     else { renderItems(col, null); if (!signedIn()) setStatus(col, "Sign in to load"); }
   }
@@ -535,7 +702,7 @@ function renderDeck() {
   measureHeader();
 }
 function rerenderAll() {
-  for (const col of state.columns) { const c = store.get("col." + col.id); if (c) renderItems(col, c.items); }
+  for (const col of state.columns) { const c = getCol(col.id); if (c) renderItems(col, c.items); }
 }
 function renderItems(col, items) {
   const sec = colEl(col.id), body = sec?.querySelector(".col-body"); if (!body) return;
@@ -546,7 +713,10 @@ function renderItems(col, items) {
   if (!items.length) { body.innerHTML = `<div class="empty">No videos found.</div>`; return; }
   const shown = state.settings.hideWatched ? items.filter((v) => !isWatched(v.id)) : items;
   if (!shown.length) { body.innerHTML = `<div class="empty">All caught up. Nothing unwatched here.</div>`; return; }
-  body.innerHTML = shown.map((v) => {
+  // Long lists draw 100 at a time; "Show more" adds the next 100.
+  const limit = shownLimit[col.id] || PAGE, left = shown.length - limit;
+  const keepScroll = body.scrollTop;
+  body.innerHTML = shown.slice(0, limit).map((v) => {
     const w = isWatched(v.id);
     const badge = v.live === "live" ? `<span class="badge live">LIVE</span>`
       : v.live === "upcoming" ? `<span class="badge soon">UPCOMING</span>`
@@ -555,11 +725,13 @@ function renderItems(col, items) {
     // Native title tooltips only: the browser owns them, so they can't pile up over the player.
     return `<div class="card${w ? " watched" : ""}"><a class="vid" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener"
       data-vid="${esc(v.id)}" data-title="${esc(v.title)}" title="${esc(v.title)}">
-      <div class="thumb"><img loading="lazy" alt="" src="${esc(v.thumb)}">${badge}</div>
+      <div class="thumb"><img loading="lazy" alt="" src="${esc(thumbOf(v))}">${badge}</div>
       <div class="meta"><div class="vt">${esc(v.title)}</div><div class="vc">${bits}</div></div></a>
       <button class="wbtn" data-w="${esc(v.id)}" title="${w ? "Mark as unwatched" : "Mark as watched"}">${w ? "✓ Watched" : "✓"}</button></div>`;
-  }).join("");
+  }).join("") + (left > 0 ? `<button class="more" data-act="more">Show ${Math.min(PAGE, left)} more (${left} left)</button>` : "");
+  body.scrollTop = keepScroll;
 }
+const PAGE = 100, shownLimit = {};
 let chipObserver;
 function observeChips() {
   chipObserver?.disconnect();
@@ -586,7 +758,7 @@ function renderWelcome() {
       const v = $("#wClient").value.trim(); if (!v) return;
       state.settings.clientId = v; saveSettings(); tokenClient = null; renderWelcome();
     };
-  } else if (!signedIn() && !state.columns.some((c) => store.get("col." + c.id))) {
+  } else if (!signedIn() && !state.columns.some((c) => getCol(c.id))) {
     w.hidden = false;
     w.innerHTML = `<h1>Sign in</h1><p>SubDeck reads your subscriptions and playlists. It can't change anything on your account.</p>
       <button class="primary" id="wSign">Sign in with Google</button>`;
@@ -634,8 +806,9 @@ $("#deck").addEventListener("click", (e) => {
   const col = state.columns.find((c) => c.id === btn.closest(".col").dataset.id); if (!col) return;
   if (btn.dataset.act === "refresh") loadColumn(col, true);
   if (btn.dataset.act === "edit") openEditor(col);
+  if (btn.dataset.act === "more") { shownLimit[col.id] = (shownLimit[col.id] || PAGE) + PAGE; renderItems(col, getCol(col.id)?.items); }
   if (btn.dataset.act === "allwatched") {
-    const ids = (store.get("col." + col.id)?.items || []).filter((v) => !isWatched(v.id)).map((v) => v.id);
+    const ids = (getCol(col.id)?.items || []).filter((v) => !isWatched(v.id)).map((v) => v.id);
     if (ids.length && confirm(`Mark ${ids.length} video(s) in “${col.title}” as watched?`)) setWatched(ids, true);
   }
 });
@@ -660,7 +833,7 @@ $("#btnAdd").onclick = () => openEditor(null);
 let editing = null;
 const dlgEdit = $("#dlgEdit");
 function blankColumn() {
-  return { id: newId(), type: "channels", title: "", all: false, channelIds: [], channelNames: {}, perChannel: 5, limit: 60,
+  return { id: newId(), type: "channels", title: "", all: false, channelIds: [], channelNames: {}, perChannel: 5, limit: 60, chOrder: "newest",
     minDur: 0, playlistId: "", plOrder: "playlist", query: "", refreshHrs: 3, filters: { order: "date", duration: "any", hd: false, within: 0 } };
 }
 function openEditor(col) {
@@ -671,7 +844,7 @@ function openEditor(col) {
   dlgEdit.querySelector(`input[name=type][value=${editing.type}]`).checked = true;
   $("#edTitle").value = editing.autoTitle ? "" : editing.title || "";
   $("#edAll").checked = !!editing.all;
-  $("#edPer").value = String(editing.perChannel); $("#edLimit").value = String(editing.limit);
+  $("#edPer").value = String(editing.perChannel); $("#edLimit").value = String(editing.limit); $("#edChOrder").value = editing.chOrder || "newest";
   $("#edPlId").value = editing.playlistId || ""; $("#edPlOrder").value = editing.plOrder;
   $("#edQuery").value = editing.query || ""; $("#edOrder").value = editing.filters.order;
   $("#edWithin").value = String(editing.filters.within || 0); $("#edDuration").value = editing.filters.duration;
@@ -686,11 +859,20 @@ function showPanel() {
   editing.type = t;
   $("#pnlChannels").hidden = t !== "channels"; $("#pnlPlaylist").hidden = t !== "playlist"; $("#pnlSearch").hidden = t !== "search";
   $("#edPick").hidden = $("#edAll").checked;
+  const whole = $("#edPer").value === "all";
+  $("#edLimitWrap").hidden = whole;
+  $("#edChNote").textContent = whole
+    ? "Loads every upload (up to 10 channels). First load costs about 2 quota units per 50 videos; after that, refreshes only fetch what's new. Long lists show 100 at a time."
+    : "Costs about 1 quota unit per channel each refresh. Refreshes every 15 minutes, or less often for big columns so you stay under the daily limit.";
   if (t === "channels" && !$("#edAll").checked) fillSubs(false);
   if (t === "playlist") fillPlaylists();
 }
 dlgEdit.querySelectorAll("input[name=type]").forEach((r) => r.addEventListener("change", showPanel));
 $("#edAll").addEventListener("change", showPanel);
+$("#edPer").addEventListener("change", () => {
+  if ($("#edPer").value === "all" && $("#edChOrder").value === "newest" && editing._new) $("#edChOrder").value = "oldest";
+  showPanel();
+});
 async function fillSubs(force) {
   const box = $("#edSubs");
   if (!signedIn() && !state.subs && !store.get("subs")) { box.innerHTML = `<div class="empty">Sign in to load your subscriptions.</div>`; return; }
@@ -732,8 +914,10 @@ $("#edSave").onclick = () => {
   const c = editing, t = c.type, typed = $("#edTitle").value.trim();
   c.minDur = +$("#edMin").value;
   if (t === "channels") {
-    c.all = $("#edAll").checked; c.perChannel = +$("#edPer").value; c.limit = +$("#edLimit").value;
+    c.all = $("#edAll").checked; c.limit = +$("#edLimit").value; c.chOrder = $("#edChOrder").value;
+    c.perChannel = $("#edPer").value === "all" ? "all" : +$("#edPer").value;
     if (!c.all && !c.channelIds.length) return alert("Pick at least one channel, or tick All my subscriptions.");
+    if (c.perChannel === "all" && (c.all || c.channelIds.length > 10)) return alert("Whole channel works with up to 10 channels at a time. Pick fewer channels, or choose a number of videos per channel.");
     const names = Object.values(c.channelNames || {});
     c.title = typed || (c.all ? "All subscriptions" : c.channelIds.length === 1 ? names[0] || "1 channel" : `${names[0] || "Channel"} + ${c.channelIds.length - 1} more`);
   } else if (t === "playlist") {
@@ -750,18 +934,21 @@ $("#edSave").onclick = () => {
   }
   c.autoTitle = !typed;
   delete c._new;
-  const i = state.columns.findIndex((x) => x.id === c.id);
+  const i = state.columns.findIndex((x) => x.id === c.id), old = state.columns[i];
+  // Keep saved videos when only the name or order changed (no need to re-download a whole channel).
+  const dataChanged = !old || dataKey(old) !== dataKey(c);
   if (i >= 0) state.columns[i] = c; else state.columns.push(c);
-  store.del("col." + c.id);
+  if (dataChanged) dropCol(c.id);
+  else if (old.chOrder !== c.chOrder) { const r = getCol(c.id); if (r) { r.items.sort(byDate(c.chOrder === "oldest")); putCol(c.id, r); } }
   saveColumns(); dlgEdit.close(); renderDeck(); renderWelcome();
-  loadColumn(c, true);
+  if (dataChanged) loadColumn(c, true);
   setTimeout(() => colEl(c.id)?.scrollIntoView({ behavior: "smooth", inline: "start" }), 50);
 };
 $("#edCancel").onclick = () => dlgEdit.close();
 $("#edDelete").onclick = () => {
   if (!confirm(`Delete the column “${editing.title}”?`)) return;
   state.columns = state.columns.filter((x) => x.id !== editing.id);
-  store.del("col." + editing.id); saveColumns(); dlgEdit.close(); renderDeck();
+  dropCol(editing.id); saveColumns(); dlgEdit.close(); renderDeck();
 };
 function moveCol(dir) {
   const i = state.columns.findIndex((x) => x.id === editing.id), j = i + dir;
@@ -777,10 +964,12 @@ const dlgMenu = $("#dlgMenu");
 function renderMenu() {
   $("#mnAccount").textContent = signedIn() ? "Signed in with Google" : "Not signed in";
   $("#mnSign").textContent = signedIn() ? "Sign out" : "Sign in";
+  renderSyncStatus();
   $("#mnPlay").value = state.settings.playIn; $("#mnClient").value = state.settings.clientId || "";
 }
 $("#btnMenu").onclick = () => { renderMenu(); dlgMenu.showModal(); };
 $("#mnSign").onclick = () => { dlgMenu.close(); signedIn() ? signOut() : signIn(); };
+$("#mnSyncBtn").onclick = () => { if (!signedIn()) { dlgMenu.close(); signIn(); } else if (!state.drive) { dlgMenu.close(); signIn(true); } else { $("#mnSync").textContent = "Sync: syncing…"; syncNow(); } };
 $("#mnPlay").onchange = (e) => { state.settings.playIn = e.target.value; saveSettings(); };
 $("#mnClient").onchange = (e) => { state.settings.clientId = e.target.value.trim(); saveSettings(); tokenClient = null; renderWelcome(); };
 $("#mnClose").onclick = () => dlgMenu.close();
@@ -797,7 +986,7 @@ $("#mnFile").onchange = async (e) => {
     if (!Array.isArray(data.columns)) throw new Error("That file has no columns in it.");
     if (!confirm(`Replace your ${state.columns.length} column(s) with ${data.columns.length} from the file?`)) return;
     state.columns = data.columns;
-    if (data.watched && typeof data.watched === "object") { Object.assign(state.watched, data.watched); store.set("watched", state.watched); }
+    if (data.watched || data.unwatched) { mergeRemote({ watched: data.watched, unwatched: data.unwatched, columns: [] }); syncSoon(); }
     if (data.settings?.clientId && !state.settings.clientId) state.settings.clientId = data.settings.clientId;
     saveColumns(); saveSettings(); dlgMenu.close(); renderDeck(); renderWelcome(); refreshAll(false);
   } catch (err) { alert("Import failed: " + err.message); }
@@ -805,7 +994,7 @@ $("#mnFile").onchange = async (e) => {
 };
 $("#mnClear").onclick = () => {
   if (!confirm("Clear saved videos? Your columns stay; videos reload on the next refresh.")) return;
-  for (const c of state.columns) store.del("col." + c.id);
+  for (const c of state.columns) dropCol(c.id);
   store.del("subs"); state.subs = null; renderDeck();
 };
 
@@ -816,9 +1005,11 @@ renderDeck();
 renderWelcome();
 window.addEventListener("resize", measureHeader);
 // Background refresh: only columns whose refresh time has passed, only while the tab is visible.
-setInterval(() => { if (!document.hidden && signedIn()) refreshAll(false); }, 5 * MIN);
-document.addEventListener("visibilitychange", () => { if (!document.hidden && signedIn()) refreshAll(false); });
-if (signedIn()) refreshAll(false);
+// Sync first (it may bring in columns from another device), then refresh videos.
+const wake = async () => { if (!document.hidden && signedIn()) { await syncNow(); refreshAll(false); } };
+setInterval(wake, 2 * MIN); // sync is cheap (Drive, not YouTube quota); refreshAll still respects each column's timer
+document.addEventListener("visibilitychange", wake);
+wake();
 </script>
 </body>
 </html>
