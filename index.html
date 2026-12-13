@@ -1154,6 +1154,7 @@ async function showCurrent() {
   $("#ptitle").textContent = v.title; $("#ptitle").title = v.title;
   $("#pyt").href = watchUrl(v.id) + (startAt ? "&t=" + startAt + "s" : "");
   $("#ppos").textContent = P.queue.length > 1 ? `${P.idx + 1} of ${P.queue.length}` : "";
+  endGuard.id = v.id; endGuard.last = 0; endGuard.done = false; // fresh start for this video
   $("#pprev").disabled = P.idx <= 0; $("#pnext").disabled = P.idx >= P.queue.length - 1;
   if (state.settings.markOn === "open") setTimeout(() => setWatched(v.id, true), 300);
   P.rateSet = false;
@@ -1181,12 +1182,31 @@ function onPlayerState(e) {
   const v = P.queue[P.idx]; if (!v) return;
   if (e.data === 1 && !P.rateSet) { P.rateSet = true; try { e.target.setPlaybackRate(P.speed); } catch {} } // 1 = playing
   if (e.data === 2) { savePosition(); syncSoon(); } // 2 = paused
-  if (e.data === 0) { // 0 = ended
-    clearPosition(v.id);
-    if (state.settings.markOn === "end") setWatched(v.id, true);
-    if (state.settings.autoNext && P.idx < P.queue.length - 1) { P.idx++; showCurrent(); }
-  }
+  if (e.data === 0) finishCurrent(); // 0 = ended
 }
+// A video finished: mark it (if set to), then play the next one, or stop so it doesn't start over.
+const endGuard = { id: null, last: 0, done: false };
+function finishCurrent() {
+  const v = P.queue[P.idx]; if (!v) return;
+  if (endGuard.id === v.id && endGuard.done) return; // already handled this one
+  endGuard.id = v.id; endGuard.done = true;
+  clearPosition(v.id);
+  if (state.settings.markOn === "end") setWatched(v.id, true);
+  if (state.settings.autoNext && P.idx < P.queue.length - 1) { P.idx++; showCurrent(); }
+  else { try { P.player?.pauseVideo?.(); } catch {} }
+}
+// Shorts loop forever in YouTube's player and never report "ended", which stalled Play All.
+// So watch the clock: reaching the last moment, or jumping from the end back to the start, counts as finished.
+setInterval(() => {
+  const v = P.queue[P.idx]; if (!v || !P.player?.getCurrentTime) return;
+  try {
+    if (P.player.getPlayerState?.() !== 1) return; // only while playing
+    if (endGuard.id !== v.id) { endGuard.id = v.id; endGuard.last = 0; endGuard.done = false; }
+    const t = P.player.getCurrentTime(), d = P.player.getDuration();
+    if (d > 0 && (t >= d - 0.35 || (endGuard.last > d - 2 && t < endGuard.last - 1))) finishCurrent();
+    else endGuard.last = t;
+  } catch {}
+}, 250);
 function step(d) { const j = P.idx + d; if (j < 0 || j >= P.queue.length) return; savePosition(); markIfMostlyWatched(); syncSoon(); P.idx = j; showCurrent(); }
 // Remember the spot every few seconds while playing (only for videos over a minute; near the end counts as done).
 function savePosition() {
