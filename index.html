@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SubDeck</title>
 <meta name="theme-color" content="#0f0f10">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
   :root {
@@ -99,6 +102,22 @@
   .col.collapsed:hover .ctitle { color: var(--text); }
   .col.collapsed .cnt { writing-mode: vertical-rl; }
   .chip.collapsed { opacity: .65; border-style: dashed; }
+  /* Watch Later button (top-right of the thumbnail) */
+  .lbtn { position: absolute; top: 12px; right: 12px; padding: 2px 8px; font-size: 12px; line-height: 1.3;
+    background: rgba(0,0,0,.72); border-color: rgba(255,255,255,.25); opacity: 0; transition: opacity .15s; }
+  .card:hover .lbtn, .lbtn.on, .lbtn:focus-visible { opacity: 1; }
+  .lbtn.on { background: #1d4ed8; border-color: #1d4ed8; }
+  @media (pointer: coarse) { .lbtn { opacity: 1; } }
+  #deck.compact .lbtn { top: auto; bottom: 10px; right: auto; left: 8px; padding: 1px 6px; font-size: 11px; }
+  /* How far you got (resume position) */
+  .prog { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent); }
+  /* Drag to reorder */
+  .chip, .col-head, .col.collapsed { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  .col-head { cursor: grab; }
+  body.dragging, body.dragging * { cursor: grabbing !important; user-select: none !important; }
+  .drag-src { opacity: .4; }
+  .drop-before { box-shadow: -4px 0 0 var(--accent); }
+  .drop-after { box-shadow: 4px 0 0 var(--accent); }
   /* Vertical layout: columns wrap into rows and the page scrolls down */
   #deck.vertical { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; align-content: flex-start; scroll-snap-type: none; }
   #deck.vertical .col { max-height: none; }
@@ -211,6 +230,7 @@
       <label><input type="radio" name="type" value="channels" checked>Channels</label>
       <label><input type="radio" name="type" value="playlist">Playlist</label>
       <label><input type="radio" name="type" value="search">Search</label>
+      <label><input type="radio" name="type" value="later">Watch Later</label>
     </div>
     <div class="row"><label>Column name (optional)<input type="text" id="edTitle" placeholder="Auto"></label></div>
 
@@ -253,6 +273,11 @@
       <div id="plLink" hidden><div class="row"><label>Playlist link or ID<input type="text" id="edPlId" placeholder="https://www.youtube.com/playlist?list=…"></label></div></div>
       <div class="note" id="edPlChosen" style="margin-top:6px"></div>
       <div class="row"><label>Order<select id="edPlOrder"><option value="playlist">Playlist order</option><option value="newest">Newest added first</option></select></label></div>
+    </div>
+
+    <div class="panel" id="pnlLater" hidden>
+      <div class="note">Videos you save with the “+ Later” button on any video. The list syncs to all your devices, and videos leave it once you've watched them.</div>
+      <div class="row" style="margin-top:8px"><label>Order<select id="edLaterOrder"><option value="oldest">Oldest added first</option><option value="newest">Newest added first</option></select></label></div>
     </div>
 
     <div class="panel" id="pnlSearch" hidden>
@@ -316,6 +341,9 @@
     <label class="check"><input type="checkbox" data-s="notify"> Tell me when columns get new videos (while SubDeck is open)</label>
     <label class="check"><input type="checkbox" data-s="notifySound"> Play a sound too</label>
     <div class="note" id="stNotifyNote"></div>
+
+    <div class="sec">App</div>
+    <div class="row"><button id="mnInstall" hidden>Install SubDeck as an app</button><span class="note" id="mnInstallNote" style="flex:1"></span></div>
 
     <div class="sec">Advanced</div>
     <div class="row"><label>Google OAuth Client ID<input type="text" id="mnClient" placeholder="xxxx.apps.googleusercontent.com"></label></div>
@@ -411,12 +439,57 @@ const MARK_KEEP = 3 * 365 * 864e5; // forget marks after ~3 years (whole-channel
 const isWatched = (id) => !!state.watched[id];
 function saveMarks() { store.set("watched", state.watched); store.set("unwatched", state.unwatched); }
 function setWatched(ids, on) {
-  const now = Date.now();
+  const now = Date.now(); let laterChanged = false;
   for (const id of [].concat(ids)) {
-    if (on) { state.watched[id] = now; delete state.unwatched[id]; }
-    else { delete state.watched[id]; state.unwatched[id] = now; }
+    if (on) {
+      state.watched[id] = now; delete state.unwatched[id];
+      if (state.later[id]) { delete state.later[id]; state.laterDel[id] = now; laterChanged = true; } // watched videos leave Watch Later
+    } else { delete state.watched[id]; state.unwatched[id] = now; }
   }
-  saveMarks(); rerenderAll(); syncSoon();
+  saveMarks(); if (laterChanged) saveLater();
+  rerenderAll(); syncSoon();
+}
+
+/* ---------- Watch Later (SubDeck's own list; YouTube no longer lets apps use theirs) ---------- */
+state.later = store.get("later", {});       // videoId -> { t: time added, title, channel, published, dur, live, views }
+state.laterDel = store.get("laterDel", {}); // videoId -> time removed (so other devices learn about it)
+const inLater = (id) => !!state.later[id];
+function saveLater() { store.set("later", state.later); store.set("laterDel", state.laterDel); }
+function setLater(v, on) {
+  const now = Date.now();
+  if (on) {
+    state.later[v.id] = { t: now, title: v.title, channel: v.channel, published: v.published, dur: v.dur || 0, live: v.live || "none", views: v.views || 0 };
+    delete state.laterDel[v.id];
+  } else { delete state.later[v.id]; state.laterDel[v.id] = now; }
+  saveLater();
+  if (on) ensureLaterColumn();
+  rerenderAll(); syncSoon();
+}
+function laterRec(col) {
+  const items = Object.entries(state.later).map(([id, x]) => ({ id, ...x }));
+  items.sort((a, b) => (col?.laterOrder === "newest" ? b.t - a.t : a.t - b.t));
+  return { at: Date.now(), items };
+}
+function ensureLaterColumn() {
+  if (state.columns.some((c) => c.type === "later")) return;
+  state.columns.push({ id: newId(), type: "later", title: "Watch Later", laterOrder: "oldest" });
+  saveColumns(); renderDeck();
+  showBanner("Added a Watch Later column at the end. Videos you save with “+ Later” collect there.");
+}
+
+/* ---------- resume where you left off (pop-up player) ---------- */
+state.pos = store.get("pos", {}); // videoId -> { s: seconds in, d: length, t: when saved }; s = 0 means finished/cleared
+(() => { // keep this small: drop entries older than 6 months, and keep the newest 1,500
+  const cutoff = Date.now() - 180 * 864e5;
+  let list = Object.entries(state.pos).filter(([, x]) => x.t > cutoff).sort((a, b) => b[1].t - a[1].t).slice(0, 1500);
+  state.pos = Object.fromEntries(list); store.set("pos", state.pos);
+  const lcut = Date.now() - 365 * 864e5;
+  for (const [id, t] of Object.entries(state.laterDel)) if (t < lcut) delete state.laterDel[id];
+})();
+const resumeAt = (id) => { const x = state.pos[id]; return x && x.s > 0 ? x.s : 0; };
+function setPos(id, s, d) {
+  state.pos[id] = { s: Math.floor(s), d: Math.floor(d), t: Date.now() };
+  store.set("pos", state.pos);
 }
 
 /* ---------- sync across devices (one small JSON file in Drive's hidden app folder) ---------- */
@@ -473,6 +546,19 @@ function mergeRemote(doc) {
     }
   }
   if (res.marks) saveMarks();
+  // Watch Later: newest add or remove wins per video
+  let laterChanged = false;
+  for (const [id, x] of Object.entries(doc.later || {})) {
+    if (x?.t > Math.max(state.later[id]?.t || 0, state.laterDel[id] || 0)) { state.later[id] = x; delete state.laterDel[id]; laterChanged = true; }
+  }
+  for (const [id, t] of Object.entries(doc.laterDel || {})) {
+    if (t > Math.max(state.later[id]?.t || 0, state.laterDel[id] || 0)) { delete state.later[id]; state.laterDel[id] = t; laterChanged = true; }
+  }
+  if (laterChanged) { saveLater(); res.marks = true; }
+  // Resume positions: newest wins
+  let posChanged = false;
+  for (const [id, x] of Object.entries(doc.pos || {})) if (x?.t > (state.pos[id]?.t || 0)) { state.pos[id] = x; posChanged = true; }
+  if (posChanged) { store.set("pos", state.pos); res.marks = true; }
   const remoteCols = Array.isArray(doc.columns) ? doc.columns : [];
   if (!store.get("syncedOnce")) {
     // First sync on this device: keep everything, the shared columns first, then any only this device had.
@@ -484,12 +570,22 @@ function mergeRemote(doc) {
   } else if ((doc.columnsAt || 0) > (store.get("columnsAt") || 0)) {
     adoptColumns(remoteCols); store.set("columnsAt", doc.columnsAt); res.columns = true;
   }
+  // Watch Later videos arrived but there's no column for them yet (after taking the other device's columns).
+  if (Object.keys(state.later).length && ensureLaterColumnQuiet()) res.columns = true;
   return res;
 }
 function needsPush(r, d) {
   if ((d.columnsAt || 0) !== (r.columnsAt || 0)) return true;
-  for (const k of ["watched", "unwatched"]) for (const [id, t] of Object.entries(d[k])) if ((r[k] || {})[id] !== t) return true;
+  for (const k of ["watched", "unwatched", "laterDel"]) for (const [id, t] of Object.entries(d[k])) if ((r[k] || {})[id] !== t) return true;
+  for (const k of ["later", "pos"]) for (const [id, x] of Object.entries(d[k])) if ((r[k] || {})[id]?.t !== x.t) return true;
   return false;
+}
+// Another device has Watch Later videos but this one has no column for them yet: add it without a fuss.
+function ensureLaterColumnQuiet() {
+  if (state.columns.some((c) => c.type === "later")) return false;
+  state.columns.push({ id: newId(), type: "later", title: "Watch Later", laterOrder: "oldest" });
+  store.set("columns", state.columns); store.set("columnsAt", Date.now());
+  return true;
 }
 function syncSoon() { clearTimeout(sync.timer); sync.timer = setTimeout(syncNow, 2500); }
 async function syncNow() {
@@ -499,7 +595,8 @@ async function syncNow() {
   try {
     const remote = await readSyncFile();
     const res = remote ? mergeRemote(remote) : { marks: false, columns: false };
-    const doc = { app: "SubDeck", v: 1, columns: state.columns, columnsAt: store.get("columnsAt") || 0, watched: state.watched, unwatched: state.unwatched };
+    const doc = { app: "SubDeck", v: 1, columns: state.columns, columnsAt: store.get("columnsAt") || 0, watched: state.watched, unwatched: state.unwatched,
+      later: state.later, laterDel: state.laterDel, pos: state.pos };
     if (!remote || needsPush(remote, doc)) await writeSyncFile(doc);
     store.set("syncedOnce", true);
     sync.last = Date.now(); store.set("syncLast", sync.last); sync.error = "";
@@ -719,16 +816,61 @@ const colTTL = (col) => {
 };
 const colEl = (id) => document.getElementById("col-" + id);
 // Each column's videos, kept in memory too so long lists aren't re-read from storage on every click.
+// Saved video lists live in IndexedDB, the browser's big storage (hundreds of MB instead of about 5 MB),
+// with a copy in memory so drawing never waits on it.
 const colMem = {};
-const getCol = (id) => colMem[id] || (colMem[id] = store.get("col." + id));
-const putCol = (id, rec) => { colMem[id] = rec; return store.set("col." + id, rec); };
-const dropCol = (id) => { delete colMem[id]; store.del("col." + id); };
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("subdeck", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("cols");
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const run = (mode, fn) => open().then((db) => new Promise((res, rej) => {
+    const t = db.transaction("cols", mode), req = fn(t.objectStore("cols"));
+    t.oncomplete = () => res(req?.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  }));
+  return {
+    put: (k, v) => run("readwrite", (st) => st.put(v, k)),
+    del: (k) => run("readwrite", (st) => st.delete(k)),
+    all: () => open().then((db) => new Promise((res, rej) => {
+      const t = db.transaction("cols"), st = t.objectStore("cols"), ks = st.getAllKeys(), vs = st.getAll();
+      t.oncomplete = () => res(Object.fromEntries(ks.result.map((k, i) => [k, vs.result[i]]))); t.onerror = () => rej(t.error);
+    })),
+  };
+})();
+let idbOk = false;
+async function loadColStore() {
+  try {
+    Object.assign(colMem, await idb.all()); idbOk = true;
+    // One-time move of video lists saved by older versions in the small storage.
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i); if (!k?.startsWith("sd.col.")) continue;
+      const id = k.slice(7);
+      if (!colMem[id]) { try { colMem[id] = JSON.parse(localStorage.getItem(k)); await idb.put(id, colMem[id]); } catch {} }
+      localStorage.removeItem(k);
+    }
+    navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear it when space runs low
+  } catch (e) { console.warn("Big storage unavailable; using the small one", e); idbOk = false; }
+}
+const getCol = (id) => {
+  const col = columnOf(id);
+  if (col?.type === "later") return laterRec(col);
+  return colMem[id] || (idbOk ? undefined : (colMem[id] = store.get("col." + id)));
+};
+const putCol = (id, rec) => {
+  colMem[id] = rec;
+  if (idbOk) { idb.put(id, rec).catch((e) => console.warn("save", e)); return true; }
+  return store.set("col." + id, rec);
+};
+const dropCol = (id) => { delete colMem[id]; if (idbOk) idb.del(id).catch(() => {}); else store.del("col." + id); };
 function setStatus(col, text, busy) {
   const el = colEl(col.id)?.querySelector(".col-status"); if (!el) return;
   el.textContent = text; el.classList.toggle("busy", !!busy);
 }
 const loading = new Set();
 async function loadColumn(col, force) {
+  if (col.type === "later") { renderItems(col, laterRec(col).items); setStatus(col, `${Object.keys(state.later).length} saved · synced`); return; }
   const cached = getCol(col.id);
   if (!force && cached && Date.now() - cached.at < colTTL(col)) return;
   if (loading.has(col.id)) return;
@@ -798,6 +940,7 @@ function colIcon(col) {
     return `<span class="avatar" title="Playlist">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : "≡"}</span>`;
   }
   if (col.type === "search") return `<span class="avatar" title="Search">⌕</span>`;
+  if (col.type === "later") return `<span class="avatar" title="Watch Later">⏱</span>`;
   const ids = col.channelIds || [];
   if (col.all || ids.length !== 1) return `<span class="avatar" title="Several channels">▦</span>`;
   const url = avatarOf(ids[0]);
@@ -834,7 +977,8 @@ function renderDeck() {
     }
     deck.append(sec);
     const cached = getCol(col.id);
-    if (cached) { renderItems(col, cached.items); setStatus(col, "Saved " + ago(new Date(cached.at).toISOString())); }
+    if (col.type === "later") { renderItems(col, cached.items); setStatus(col, `${cached.items.length} saved · synced`); }
+    else if (cached) { renderItems(col, cached.items); setStatus(col, "Saved " + ago(new Date(cached.at).toISOString())); }
     else { renderItems(col, null); if (!signedIn()) setStatus(col, "Sign in to load"); }
   }
   observeChips();
@@ -891,14 +1035,21 @@ function renderItems(col, items) {
     // Native title tooltips only: the browser owns them, so they can't pile up over the player.
     return `<div class="card${w ? " watched" : ""}"><a class="vid" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener"
       data-vid="${esc(v.id)}" data-title="${esc(v.title)}" title="${esc(v.title)}">
-      <div class="thumb"><img loading="lazy" alt="" src="${esc(thumbOf(v))}">${badge}</div>
+      <div class="thumb"><img loading="lazy" alt="" src="${esc(thumbOf(v))}">${badge}${prog(v)}</div>
       <div class="meta"><div class="vt">${esc(v.title)}</div>${desc && v.desc ? `<div class="vd">${esc(v.desc)}</div>` : ""}<div class="vc">${bits}</div></div></a>
-      <button class="wbtn" data-w="${esc(v.id)}" title="${w ? "Mark as unwatched" : "Mark as watched"}">${w ? "✓ Watched" : "✓"}</button></div>`;
+      <button class="wbtn" data-w="${esc(v.id)}" title="${w ? "Mark as unwatched" : "Mark as watched"}">${w ? "✓ Watched" : "✓"}</button>
+      <button class="lbtn${inLater(v.id) ? " on" : ""}" data-l="${esc(v.id)}" title="${inLater(v.id) ? "Remove from Watch Later" : "Save to Watch Later"}">${inLater(v.id) ? "✓ Later" : "+ Later"}</button></div>`;
   }).join("") + (left > 0 ? `<button class="more" data-act="more">Show ${Math.min(step, left)} more (${left} left)</button>` : "");
   fitVertical(body);
   body.scrollTop = keepScroll;
 }
 const PAGE = 100, shownLimit = {};
+// Thin red bar along the bottom of a thumbnail showing how far in you are.
+function prog(v) {
+  const x = state.pos[v.id]; if (!x || !(x.s > 0)) return "";
+  const d = x.d || v.dur; if (!d) return "";
+  return `<span class="prog" style="width:${Math.min(100, Math.max(2, (x.s / d) * 100)).toFixed(1)}%"></span>`;
+}
 // Vertical layout: each column is exactly tall enough for the chosen number of videos and scrolls for the rest,
 // so rows of columns stay short.
 function fitVertical(body) {
@@ -999,20 +1150,22 @@ async function playQueue(list, colId) {
 }
 async function showCurrent() {
   const v = P.queue[P.idx]; if (!v) return closePlayer();
-  $("#ptitle").textContent = v.title; $("#ptitle").title = v.title; $("#pyt").href = watchUrl(v.id);
+  const startAt = resumeAt(v.id);
+  $("#ptitle").textContent = v.title; $("#ptitle").title = v.title;
+  $("#pyt").href = watchUrl(v.id) + (startAt ? "&t=" + startAt + "s" : "");
   $("#ppos").textContent = P.queue.length > 1 ? `${P.idx + 1} of ${P.queue.length}` : "";
   $("#pprev").disabled = P.idx <= 0; $("#pnext").disabled = P.idx >= P.queue.length - 1;
   if (state.settings.markOn === "open") setTimeout(() => setWatched(v.id, true), 300);
   P.rateSet = false;
-  if (P.player?.loadVideoById) { P.player.loadVideoById(v.id); return; }
+  if (P.player?.loadVideoById) { P.player.loadVideoById({ videoId: v.id, startSeconds: startAt }); return; }
   try {
     const YT = await loadYtApi();
-    if (P.player?.loadVideoById) { P.player.loadVideoById(v.id); return; }
+    if (P.player?.loadVideoById) { P.player.loadVideoById({ videoId: v.id, startSeconds: startAt }); return; }
     $("#pwrap").innerHTML = `<div id="pframe"></div>`;
     P.fallback = false;
     P.player = new YT.Player("pframe", {
       videoId: v.id, width: "100%", height: "100%",
-      playerVars: { autoplay: 1, rel: 0, playsinline: 1, origin: location.origin },
+      playerVars: { autoplay: 1, rel: 0, playsinline: 1, origin: location.origin, ...(startAt ? { start: startAt } : {}) },
       events: {
         onReady: (e) => { e.target.playVideo(); },
         onStateChange: onPlayerState,
@@ -1027,12 +1180,26 @@ async function showCurrent() {
 function onPlayerState(e) {
   const v = P.queue[P.idx]; if (!v) return;
   if (e.data === 1 && !P.rateSet) { P.rateSet = true; try { e.target.setPlaybackRate(P.speed); } catch {} } // 1 = playing
+  if (e.data === 2) { savePosition(); syncSoon(); } // 2 = paused
   if (e.data === 0) { // 0 = ended
+    clearPosition(v.id);
     if (state.settings.markOn === "end") setWatched(v.id, true);
     if (state.settings.autoNext && P.idx < P.queue.length - 1) { P.idx++; showCurrent(); }
   }
 }
-function step(d) { const j = P.idx + d; if (j < 0 || j >= P.queue.length) return; markIfMostlyWatched(); P.idx = j; showCurrent(); }
+function step(d) { const j = P.idx + d; if (j < 0 || j >= P.queue.length) return; savePosition(); markIfMostlyWatched(); syncSoon(); P.idx = j; showCurrent(); }
+// Remember the spot every few seconds while playing (only for videos over a minute; near the end counts as done).
+function savePosition() {
+  const v = P.queue[P.idx]; if (!v || !P.player?.getCurrentTime) return;
+  try {
+    const t = P.player.getCurrentTime(), d = P.player.getDuration();
+    if (!(d > 60)) return;
+    if (t >= d - 20) clearPosition(v.id);
+    else if (t > 15) setPos(v.id, t, d);
+  } catch {}
+}
+function clearPosition(id) { if (state.pos[id]?.s > 0) setPos(id, 0, state.pos[id].d || 0); }
+setInterval(() => { try { if (P.player?.getPlayerState?.() === 1) savePosition(); } catch {} }, 5000);
 // "Mark when finished": skipping or closing after 90% still counts.
 function markIfMostlyWatched() {
   const v = P.queue[P.idx];
@@ -1040,9 +1207,10 @@ function markIfMostlyWatched() {
   try { const d = P.player.getDuration(), t = P.player.getCurrentTime(); if (d > 0 && t / d >= 0.9) setWatched(v.id, true); } catch {}
 }
 function closePlayer() {
-  markIfMostlyWatched();
+  savePosition(); markIfMostlyWatched(); syncSoon();
   try { P.player?.destroy?.(); } catch {}
   P.player = null; P.queue = []; $("#pwrap").innerHTML = ""; $("#player").hidden = true;
+  rerenderAll(); // update progress bars
 }
 $("#pclose").onclick = closePlayer;
 $("#pprev").onclick = () => step(-1);
@@ -1059,16 +1227,21 @@ function beep() {
     o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.45);
   } catch {}
 }
-function notifyNew(col, fresh) {
+async function notifyNew(col, fresh) {
   if (!state.settings.notify || !fresh.length) return;
   const title = fresh.length === 1 ? `New in ${col.title}` : `${fresh.length} new videos in ${col.title}`;
+  const body = fresh.slice(0, 3).map((v) => v.title).join("\n");
   let shown = false;
   if ("Notification" in window && Notification.permission === "granted") {
-    try {
-      const n = new Notification(title, { body: fresh.slice(0, 3).map((v) => v.title).join("\n"), icon: thumbOf(fresh[0]), tag: "subdeck-" + col.id });
+    try { // through the service worker first: the only kind phones allow
+      const reg = await navigator.serviceWorker?.getRegistration?.();
+      if (reg) { await reg.showNotification(title, { body, icon: "icon-192.png", badge: "icon-192.png", tag: "subdeck-" + col.id, data: { col: col.id } }); shown = true; }
+    } catch {}
+    if (!shown) try {
+      const n = new Notification(title, { body, icon: thumbOf(fresh[0]), tag: "subdeck-" + col.id });
       n.onclick = () => { window.focus(); toggleCollapse(col.id, true); n.close(); };
       shown = true;
-    } catch {} // phones need a different notification system; fall back to the bar below
+    } catch {}
   }
   if (!shown) showBanner(`${title}: ${fresh[0].title}`);
   if (state.settings.notifySound) beep();
@@ -1086,6 +1259,13 @@ $("#deck").addEventListener("click", (e) => {
   if (strip) { toggleCollapse(strip.dataset.id, true); return; }
   const wb = e.target.closest(".wbtn");
   if (wb) { e.preventDefault(); setWatched(wb.dataset.w, !isWatched(wb.dataset.w)); return; }
+  const lb = e.target.closest(".lbtn");
+  if (lb) {
+    e.preventDefault();
+    const id = lb.dataset.l, col = columnOf(lb.closest(".col")?.dataset.id);
+    const v = (col && getCol(col.id)?.items.find((x) => x.id === id)) || { id, title: lb.closest(".card")?.querySelector(".vid")?.dataset.title || "" };
+    setLater(v, !inLater(id)); return;
+  }
   const vid = e.target.closest(".vid");
   if (vid) {
     const col = columnOf(vid.closest(".col")?.dataset.id);
@@ -1168,6 +1348,7 @@ function showPanel() {
   const t = dlgEdit.querySelector("input[name=type]:checked").value;
   editing.type = t;
   $("#pnlChannels").hidden = t !== "channels"; $("#pnlPlaylist").hidden = t !== "playlist"; $("#pnlSearch").hidden = t !== "search";
+  $("#pnlLater").hidden = t !== "later"; $("#edLaterOrder").value = editing.laterOrder || "oldest";
   $("#edPick").hidden = $("#edAll").checked;
   const whole = $("#edPer").value === "all";
   $("#edLimitWrap").hidden = whole;
@@ -1309,6 +1490,9 @@ $("#edSave").onclick = () => {
     c.playlistId = parsePlaylistId($("#edPlId").value); c.plOrder = $("#edPlOrder").value;
     if (!c.playlistId) return alert("Choose a playlist or paste a playlist link.");
     c.title = typed || c.plTitle || "Playlist";
+  } else if (t === "later") {
+    c.laterOrder = $("#edLaterOrder").value;
+    c.title = typed || "Watch Later";
   } else {
     c.query = $("#edQuery").value.trim();
     if (!c.query) return alert("Type something to search for.");
@@ -1356,7 +1540,7 @@ function renderMenu() {
     else if (el.type === "radio") el.checked = el.value === String(v);
     else el.value = String(v);
   }
-  renderNotifyNote();
+  renderNotifyNote(); renderInstall();
 }
 $("#btnMenu").onclick = () => { renderMenu(); dlgMenu.showModal(); };
 $("#mnSign").onclick = () => { dlgMenu.close(); signedIn() ? signOut() : signIn(); };
@@ -1380,7 +1564,7 @@ function renderNotifyNote() {
   const el = $("#stNotifyNote"); if (!el) return;
   const perm = "Notification" in window ? Notification.permission : "unsupported";
   el.textContent = !state.settings.notify ? "Alerts show while SubDeck is open in a tab (it can be in the background)."
-    : perm === "granted" ? "Alerts are on. On phones they show as a bar at the top of SubDeck instead."
+    : perm === "granted" ? "Alerts are on."
     : perm === "denied" ? "Your browser is blocking notifications for this site, so alerts show as a bar at the top of SubDeck. Allow them in the site settings (padlock icon) to get pop-ups."
     : "Alerts will show as a bar at the top of SubDeck.";
 }
@@ -1411,18 +1595,111 @@ $("#mnClear").onclick = () => {
   store.del("subs"); state.subs = null; renderDeck();
 };
 
+/* ---------- drag to reorder columns (by the column header or its tab at the top) ---------- */
+const drag = { id: null, active: false, target: null, after: false, x0: 0, y0: 0, timer: null, suppress: false };
+function dragSourceAt(t) {
+  if (!(t instanceof Element)) return null;
+  const chip = t.closest("#chips .chip"); if (chip) return chip.dataset.id;
+  if (t.closest("button, input, select, a")) return null;
+  const head = t.closest(".col-head, .col.collapsed"); return head ? head.closest(".col")?.dataset.id : null;
+}
+function dragBegin() {
+  drag.active = true; document.body.classList.add("dragging");
+  document.querySelectorAll(`[data-id="${CSS.escape(drag.id)}"]`).forEach((e) => e.classList.add("drag-src"));
+  try { navigator.vibrate?.(15); } catch {}
+}
+function dragMove(x, y) {
+  document.querySelectorAll(".drop-before, .drop-after").forEach((e) => e.classList.remove("drop-before", "drop-after"));
+  const el = document.elementFromPoint(x, y)?.closest("#chips .chip, #deck .col");
+  drag.target = null;
+  if (el?.dataset.id && el.dataset.id !== drag.id) {
+    const r = el.getBoundingClientRect(); drag.after = x > r.left + r.width / 2; drag.target = el.dataset.id;
+    el.classList.add(drag.after ? "drop-after" : "drop-before");
+  }
+  if (el?.classList.contains("chip")) return;
+  const deck = $("#deck"), r = deck.getBoundingClientRect(); // scroll the deck when dragging near its edges
+  if (x < r.left + 50) deck.scrollLeft -= 25; else if (x > r.right - 50) deck.scrollLeft += 25;
+  if (y > r.bottom - 50) deck.scrollTop += 25; else if (y < r.top + 30 && y > r.top) deck.scrollTop -= 25;
+}
+function dragEnd(cancel) {
+  clearTimeout(drag.timer);
+  if (drag.active) {
+    drag.suppress = true; setTimeout(() => (drag.suppress = false), 80);
+    document.body.classList.remove("dragging");
+    document.querySelectorAll(".drop-before, .drop-after, .drag-src").forEach((e) => e.classList.remove("drop-before", "drop-after", "drag-src"));
+    if (!cancel && drag.target) {
+      const from = state.columns.findIndex((c) => c.id === drag.id);
+      const [moved] = state.columns.splice(from, 1);
+      let to = state.columns.findIndex((c) => c.id === drag.target); if (drag.after) to++;
+      state.columns.splice(to, 0, moved); saveColumns(); renderDeck(); // syncs like any column change
+    }
+  }
+  drag.id = null; drag.active = false; drag.target = null;
+}
+// Mouse: press on a header or tab and move a little.
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return; const id = dragSourceAt(e.target); if (!id) return;
+  Object.assign(drag, { id, active: false, x0: e.clientX, y0: e.clientY });
+});
+document.addEventListener("mousemove", (e) => {
+  if (!drag.id) return;
+  if (!drag.active && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) > 8) dragBegin();
+  if (drag.active) { e.preventDefault(); dragMove(e.clientX, e.clientY); }
+});
+document.addEventListener("mouseup", () => { if (drag.id) dragEnd(false); });
+// Touch: press and hold for a moment, then drag. A quick swipe still scrolls as normal.
+document.addEventListener("touchstart", (e) => {
+  const id = dragSourceAt(e.target); if (!id || e.touches.length > 1) return;
+  const t = e.touches[0]; Object.assign(drag, { id, active: false, x0: t.clientX, y0: t.clientY });
+  drag.timer = setTimeout(() => { if (drag.id) { dragBegin(); dragMove(drag.x0, drag.y0); } }, 350);
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (!drag.id) return; const t = e.touches[0];
+  if (!drag.active) { if (Math.hypot(t.clientX - drag.x0, t.clientY - drag.y0) > 10) { clearTimeout(drag.timer); drag.id = null; } return; }
+  e.preventDefault(); dragMove(t.clientX, t.clientY);
+}, { passive: false });
+document.addEventListener("touchend", () => { if (drag.id) dragEnd(false); });
+document.addEventListener("touchcancel", () => { if (drag.id) dragEnd(true); });
+document.addEventListener("contextmenu", (e) => { if (drag.active || drag.timer && drag.id) e.preventDefault(); });
+// Letting go after a drag shouldn't also count as a click on the tab or column.
+document.addEventListener("click", (e) => { if (drag.suppress) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+/* ---------- install as an app ---------- */
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvt = e; renderInstall(); });
+window.addEventListener("appinstalled", () => { installEvt = null; renderInstall(); });
+function renderInstall() {
+  const b = $("#mnInstall"), note = $("#mnInstallNote"); if (!b) return;
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  b.hidden = !installEvt || installed;
+  note.textContent = installed ? "You're using the installed app."
+    : installEvt ? "Adds SubDeck to your home screen or taskbar, opening in its own window."
+    : "To install, use your browser's menu: “Install app” or “Add to Home screen”.";
+}
+$("#mnInstall").onclick = async () => { if (!installEvt) return; installEvt.prompt(); try { await installEvt.userChoice; } catch {} installEvt = null; renderInstall(); };
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js").catch((e) => console.warn("app install support unavailable", e));
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.openCol) toggleCollapse(e.data.openCol, true); });
+}
+
 /* ---------- startup ---------- */
-renderQuota();
-renderShowBtn();
-renderDeck();
-if (state.settings.playIn === "deck") loadYtApi().catch(() => {});
-renderWelcome();
+let booted = false;
+(async () => {
+  await loadColStore();
+  booted = true;
+  renderQuota();
+  renderShowBtn();
+  renderDeck();
+  if (state.settings.playIn === "deck") loadYtApi().catch(() => {});
+  renderWelcome();
+  wake();
+})();
 window.addEventListener("resize", measureHeader);
 // Background refresh: only columns whose refresh time has passed, only while the tab is visible.
 // Sync first (it may bring in columns from another device), then refresh videos.
 let syncNagged = false;
 const wake = async () => {
-  if (document.hidden || !signedIn()) return;
+  if (!booted || document.hidden || !signedIn()) return;
   if (!state.drive && !syncNagged) { // signed in, but without the Drive permission sync needs
     syncNagged = true;
     showBanner("Sync is off on this device, so columns and watched marks won't match your other devices.", "Turn on sync", () => signIn(true));
@@ -1432,7 +1709,6 @@ const wake = async () => {
 };
 setInterval(wake, 2 * MIN); // sync is cheap (Drive, not YouTube quota); refreshAll still respects each column's timer
 document.addEventListener("visibilitychange", wake);
-wake();
 </script>
 </body>
 </html>
