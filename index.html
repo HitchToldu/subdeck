@@ -100,7 +100,7 @@
   /* Vertical layout: columns wrap into rows and the page scrolls down */
   #deck.vertical { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; align-content: flex-start; scroll-snap-type: none; }
   #deck.vertical .col { max-height: none; }
-  #deck.vertical .col-body { overflow: visible; }
+  /* (column body height is set in code to fit the chosen number of videos; the rest scroll) */
   #deck.vertical .col.collapsed { min-height: 240px; }
   #filter { width: 170px; }
   #filter[hidden] { display: none; }
@@ -145,6 +145,9 @@
   .sub { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
   .sub:last-child { border-bottom: 0; }
   .sub img { width: 24px; height: 24px; border-radius: 50%; }
+  .sub.pl img { width: 64px; height: 36px; border-radius: 4px; object-fit: cover; }
+  .sub.sel { background: var(--panel2); box-shadow: inset 3px 0 0 var(--accent); }
+  .sub .n { color: var(--dim); font-size: 12px; margin-left: auto; white-space: nowrap; }
   .note { font-size: 12px; color: var(--dim); }
   .btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
   .btns .spacer { flex: 1; }
@@ -227,8 +230,25 @@
     </div>
 
     <div class="panel" id="pnlPlaylist" hidden>
-      <div class="row"><label>My playlists<select id="edMyPl"><option value="">— Choose —</option></select></label></div>
-      <div class="row"><label>…or paste a playlist link or ID<input type="text" id="edPlId" placeholder="https://www.youtube.com/playlist?list=…"></label></div>
+      <div class="seg" style="margin-bottom:8px">
+        <label><input type="radio" name="plsrc" value="follow" checked>Channels I follow</label>
+        <label><input type="radio" name="plsrc" value="mine">My playlists</label>
+        <label><input type="radio" name="plsrc" value="link">Paste a link</label>
+      </div>
+      <div id="plFollow">
+        <div id="plChanStep">
+          <input type="search" id="edPlFilter" placeholder="Filter subscriptions…">
+          <div class="sublist" id="edPlChans" style="margin-top:8px"><div class="empty">Sign in to load your subscriptions.</div></div>
+        </div>
+        <div id="plListStep" hidden>
+          <div class="row" style="margin-bottom:8px"><button type="button" id="edPlBack">← Channels</button><b id="edPlChanName" style="flex:1"></b></div>
+          <input type="search" id="edPlFilter2" placeholder="Filter playlists…">
+          <div class="sublist" id="edPlList" style="margin-top:8px"></div>
+        </div>
+      </div>
+      <div id="plMine" hidden><div class="row"><label>My playlists<select id="edMyPl"><option value="">— Choose —</option></select></label></div></div>
+      <div id="plLink" hidden><div class="row"><label>Playlist link or ID<input type="text" id="edPlId" placeholder="https://www.youtube.com/playlist?list=…"></label></div></div>
+      <div class="note" id="edPlChosen" style="margin-top:6px"></div>
       <div class="row"><label>Order<select id="edPlOrder"><option value="playlist">Playlist order</option><option value="newest">Newest added first</option></select></label></div>
     </div>
 
@@ -770,7 +790,10 @@ async function refreshAll(force) {
 
 /* ---------- rendering ---------- */
 function colIcon(col) {
-  if (col.type === "playlist") return `<span class="avatar" title="Playlist">≡</span>`;
+  if (col.type === "playlist") {
+    const url = col.plChannelId && avatarOf(col.plChannelId);
+    return `<span class="avatar" title="Playlist">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : "≡"}</span>`;
+  }
   if (col.type === "search") return `<span class="avatar" title="Search">⌕</span>`;
   const ids = col.channelIds || [];
   if (col.all || ids.length !== 1) return `<span class="avatar" title="Several channels">▦</span>`;
@@ -840,8 +863,8 @@ function renderItems(col, items) {
   if (!items.length) { body.innerHTML = `<div class="empty">No videos found.</div>`; return; }
   const shown = items.filter((v) => (!state.settings.hideWatched || !isWatched(v.id)) && matchesFilter(v));
   if (!shown.length) { body.innerHTML = `<div class="empty">${filterText ? "No videos match the filter." : "All caught up. Nothing unwatched here."}</div>`; return; }
-  // Horizontal layout draws 100 at a time; vertical shows the chosen number per column. "Show more" adds the next batch.
-  const step = state.settings.layout === "vertical" ? +state.settings.perCell || 5 : PAGE;
+  // Draws 100 at a time; "Show more" (at the bottom of the scroll) adds the next 100.
+  const step = PAGE;
   const limit = shownLimit[col.id] || step, left = shown.length - limit;
   const keepScroll = body.scrollTop, desc = state.settings.showDesc;
   body.innerHTML = shown.slice(0, limit).map((v) => {
@@ -857,9 +880,20 @@ function renderItems(col, items) {
       <div class="meta"><div class="vt">${esc(v.title)}</div>${desc && v.desc ? `<div class="vd">${esc(v.desc)}</div>` : ""}<div class="vc">${bits}</div></div></a>
       <button class="wbtn" data-w="${esc(v.id)}" title="${w ? "Mark as unwatched" : "Mark as watched"}">${w ? "✓ Watched" : "✓"}</button></div>`;
   }).join("") + (left > 0 ? `<button class="more" data-act="more">Show ${Math.min(step, left)} more (${left} left)</button>` : "");
+  fitVertical(body);
   body.scrollTop = keepScroll;
 }
 const PAGE = 100, shownLimit = {};
+// Vertical layout: each column is exactly tall enough for the chosen number of videos and scrolls for the rest,
+// so rows of columns stay short.
+function fitVertical(body) {
+  if (state.settings.layout !== "vertical") { body.style.maxHeight = ""; return; }
+  const n = +state.settings.perCell || 5, cards = body.querySelectorAll(".card");
+  if (!cards.length) { body.style.maxHeight = ""; return; }
+  const k = Math.min(n, cards.length), last = cards[k - 1];
+  const h = last.offsetTop + last.offsetHeight - cards[0].offsetTop;
+  body.style.maxHeight = (cards.length > n ? h + 8 : h + 60) + "px";
+}
 let chipObserver;
 function observeChips() {
   chipObserver?.disconnect();
@@ -1052,8 +1086,7 @@ $("#deck").addEventListener("click", (e) => {
   if (act === "collapse") toggleCollapse(col.id, false);
   if (act === "playall") playQueue(queueAll(col), col.id);
   if (act === "more") {
-    const step = state.settings.layout === "vertical" ? +state.settings.perCell || 5 : PAGE;
-    shownLimit[col.id] = (shownLimit[col.id] || step) + step; renderItems(col, getCol(col.id)?.items);
+    shownLimit[col.id] = (shownLimit[col.id] || PAGE) + PAGE; renderItems(col, getCol(col.id)?.items);
   }
   if (act === "allwatched") {
     const ids = (getCol(col.id)?.items || []).filter((v) => !isWatched(v.id)).map((v) => v.id);
@@ -1105,6 +1138,9 @@ function openEditor(col) {
   $("#edAll").checked = !!editing.all;
   $("#edPer").value = String(editing.perChannel); $("#edLimit").value = String(editing.limit); $("#edChOrder").value = editing.chOrder || "newest";
   $("#edPlId").value = editing.playlistId || ""; $("#edPlOrder").value = editing.plOrder;
+  $("#plChanStep").hidden = false; $("#plListStep").hidden = true; $("#edPlFilter").value = "";
+  const plsrc = editing.plChannelId || !editing.playlistId ? "follow" : editing.plChannelTitle === "your playlist" ? "mine" : "link";
+  dlgEdit.querySelector(`input[name=plsrc][value=${plsrc}]`).checked = true;
   $("#edQuery").value = editing.query || ""; $("#edOrder").value = editing.filters.order;
   $("#edWithin").value = String(editing.filters.within || 0); $("#edDuration").value = editing.filters.duration;
   $("#edHd").checked = !!editing.filters.hd; $("#edRefresh").value = String(editing.refreshHrs);
@@ -1158,7 +1194,75 @@ $("#edSubs").addEventListener("change", (e) => {
   editing.channelIds = [...set];
   $("#edCount").textContent = `${editing.channelIds.length} selected`;
 });
-async function fillPlaylists() {
+// Playlist picker: a channel you follow -> its playlists; or your own playlists; or a pasted link.
+const chanPlaylists = {}; // channelId -> playlists (kept for this visit)
+async function loadChannelPlaylists(cid) {
+  if (chanPlaylists[cid]) return chanPlaylists[cid];
+  const list = []; let pageToken = "", pages = 0;
+  do {
+    const d = await yt("playlists", { part: "snippet,contentDetails", channelId: cid, maxResults: 50, ...(pageToken && { pageToken }) });
+    for (const p of d.items || []) list.push({ id: p.id, title: p.snippet.title, count: p.contentDetails?.itemCount || 0, thumb: p.snippet.thumbnails?.medium?.url || p.snippet.thumbnails?.default?.url || "" });
+    pageToken = d.nextPageToken || "";
+  } while (pageToken && ++pages < 6);
+  return (chanPlaylists[cid] = list);
+}
+function plSource() { return dlgEdit.querySelector("input[name=plsrc]:checked").value; }
+function showPlSource() {
+  const src = plSource();
+  $("#plFollow").hidden = src !== "follow"; $("#plMine").hidden = src !== "mine"; $("#plLink").hidden = src !== "link";
+  if (src === "follow") fillPlChans();
+  if (src === "mine") fillMyPlaylists();
+}
+dlgEdit.querySelectorAll("input[name=plsrc]").forEach((r) => r.addEventListener("change", showPlSource));
+function fillPlaylists() { showPlSource(); renderPlChosen(); }
+async function fillPlChans() {
+  const box = $("#edPlChans");
+  if (!state.subs) {
+    if (!signedIn() && !store.get("subs")) { box.innerHTML = `<div class="empty">Sign in to load your subscriptions.</div>`; return; }
+    box.innerHTML = `<div class="empty">Loading…</div>`;
+    try { await loadSubs(false); } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  }
+  const q = $("#edPlFilter").value.trim().toLowerCase();
+  const list = state.subs.filter((c) => !q || c.title.toLowerCase().includes(q));
+  box.innerHTML = list.length ? list.map((c) => `<div class="sub" data-cid="${esc(c.id)}" data-name="${esc(c.title)}"><img loading="lazy" alt="" src="${esc(c.thumb)}"><span>${esc(c.title)}</span><span class="n">›</span></div>`).join("") : `<div class="empty">No matches.</div>`;
+}
+$("#edPlFilter").addEventListener("input", fillPlChans);
+$("#edPlChans").addEventListener("click", async (e) => {
+  const row = e.target.closest(".sub[data-cid]"); if (!row) return;
+  const cid = row.dataset.cid, name = row.dataset.name;
+  $("#plChanStep").hidden = true; $("#plListStep").hidden = false;
+  $("#edPlChanName").textContent = name; $("#edPlFilter2").value = "";
+  $("#edPlList").dataset.cid = cid; $("#edPlList").dataset.cname = name;
+  $("#edPlList").innerHTML = `<div class="empty">Loading playlists…</div>`;
+  try { await loadChannelPlaylists(cid); renderPlList(); }
+  catch (err) { $("#edPlList").innerHTML = `<div class="empty">${err instanceof AuthNeeded ? "Sign in to see playlists." : esc(err.message)}</div>`; }
+});
+function renderPlList() {
+  const box = $("#edPlList"), list = chanPlaylists[box.dataset.cid] || [];
+  const q = $("#edPlFilter2").value.trim().toLowerCase();
+  const shown = list.filter((p) => !q || p.title.toLowerCase().includes(q));
+  box.innerHTML = !list.length ? `<div class="empty">This channel has no public playlists.</div>`
+    : shown.length ? shown.map((p) => `<div class="sub pl${p.id === editing.playlistId ? " sel" : ""}" data-pid="${esc(p.id)}"><img loading="lazy" alt="" src="${esc(p.thumb)}"><span>${esc(p.title)}</span><span class="n">${p.count} videos</span></div>`).join("")
+    : `<div class="empty">No matches.</div>`;
+}
+$("#edPlFilter2").addEventListener("input", renderPlList);
+$("#edPlBack").onclick = () => { $("#plListStep").hidden = true; $("#plChanStep").hidden = false; };
+$("#edPlList").addEventListener("click", (e) => {
+  const row = e.target.closest(".sub[data-pid]"); if (!row) return;
+  const box = $("#edPlList"), p = (chanPlaylists[box.dataset.cid] || []).find((x) => x.id === row.dataset.pid); if (!p) return;
+  pickPlaylist({ id: p.id, title: p.title, channelId: box.dataset.cid, channelTitle: box.dataset.cname });
+  renderPlList();
+});
+function pickPlaylist(p) {
+  editing.playlistId = p.id; editing.plTitle = p.title;
+  editing.plChannelId = p.channelId || ""; editing.plChannelTitle = p.channelTitle || "";
+  $("#edPlId").value = p.id; renderPlChosen();
+}
+function renderPlChosen() {
+  $("#edPlChosen").textContent = editing.playlistId
+    ? "Selected: " + (editing.plTitle || editing.playlistId) + (editing.plChannelTitle ? ` (${editing.plChannelTitle})` : "") : "";
+}
+async function fillMyPlaylists() {
   const sel = $("#edMyPl");
   if (!signedIn()) return;
   try {
@@ -1166,7 +1270,14 @@ async function fillPlaylists() {
     sel.innerHTML = `<option value="">— Choose —</option>` + list.map((p) => `<option value="${esc(p.id)}" ${p.id === editing.playlistId ? "selected" : ""}>${esc(p.title)} (${p.count})</option>`).join("");
   } catch (e) { console.warn(e); }
 }
-$("#edMyPl").addEventListener("change", (e) => { if (e.target.value) $("#edPlId").value = e.target.value; });
+$("#edMyPl").addEventListener("change", (e) => {
+  const o = e.target.selectedOptions[0]; if (!o?.value) return;
+  pickPlaylist({ id: o.value, title: o.textContent.replace(/\s\(\d+\)$/, ""), channelTitle: "your playlist" });
+});
+$("#edPlId").addEventListener("input", () => {
+  editing.playlistId = parsePlaylistId($("#edPlId").value);
+  editing.plTitle = ""; editing.plChannelId = ""; editing.plChannelTitle = ""; renderPlChosen();
+});
 function parsePlaylistId(s) { const m = /[?&]list=([\w-]+)/.exec(s); return (m ? m[1] : s).trim(); }
 
 $("#edSave").onclick = () => {
@@ -1182,8 +1293,7 @@ $("#edSave").onclick = () => {
   } else if (t === "playlist") {
     c.playlistId = parsePlaylistId($("#edPlId").value); c.plOrder = $("#edPlOrder").value;
     if (!c.playlistId) return alert("Choose a playlist or paste a playlist link.");
-    const opt = $("#edMyPl").selectedOptions[0];
-    c.title = typed || (opt && opt.value === c.playlistId ? opt.textContent.replace(/\s\(\d+\)$/, "") : "Playlist");
+    c.title = typed || c.plTitle || "Playlist";
   } else {
     c.query = $("#edQuery").value.trim();
     if (!c.query) return alert("Type something to search for.");
