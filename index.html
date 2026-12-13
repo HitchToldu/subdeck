@@ -50,7 +50,9 @@
   .col-head { display: flex; align-items: center; gap: 6px; padding: 10px 10px 6px; }
   .col-title { font-weight: 700; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .col-head button { padding: 3px 8px; }
-  .col-status { font-size: 12px; color: var(--dim); padding: 0 10px 6px; min-height: 18px; }
+  .col-sub { display: flex; align-items: center; gap: 5px; padding: 0 10px 6px; min-height: 30px; }
+  .col-status { font-size: 12px; color: var(--dim); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .col-sub button.ic { padding: 2px 7px; min-width: 28px; font-size: 13px; }
   .col-status.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
     background: var(--accent2); margin-right: 6px; animation: pulse 1s infinite alternate; }
   @keyframes pulse { from { opacity: .3 } to { opacity: 1 } }
@@ -75,6 +77,34 @@
   .card.watched .wbtn { background: #1f7a3a; border-color: #1f7a3a; }
   @media (pointer: coarse) { .wbtn { opacity: 1; } }
   .cnt { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  .vd { color: var(--dim); font-size: 12px; margin: 2px 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* Compact list cards (thumbnail left, text right), like Video Deck */
+  #deck.compact .vid { flex-direction: row; gap: 9px; padding: 5px; }
+  #deck.compact .thumb { flex: 0 0 132px; width: 132px; border-radius: 6px; align-self: flex-start; }
+  #deck.compact .meta { min-width: 0; }
+  #deck.compact .vt { font-size: 13px; }
+  #deck.compact .vd { font-size: 11px; }
+  #deck.compact .wbtn { top: 8px; left: 8px; padding: 1px 6px; font-size: 12px; }
+  #deck.compact .badge { font-size: 11px; right: 4px; bottom: 4px; }
+  /* Column header */
+  .avatar { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; background: var(--panel2); display: grid; place-items: center;
+    font-size: 13px; color: var(--dim); overflow: hidden; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  /* Collapsed columns: a narrow strip with the name running down it */
+  .col.collapsed { flex: 0 0 46px; align-items: center; gap: 8px; padding: 10px 0; cursor: pointer; }
+  .col.collapsed:hover { border-color: #4a4a52; }
+  .col.collapsed .ctitle { writing-mode: vertical-rl; font-weight: 600; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 0; }
+  .col.collapsed:hover .ctitle { color: var(--text); }
+  .col.collapsed .cnt { writing-mode: vertical-rl; }
+  .chip.collapsed { opacity: .65; border-style: dashed; }
+  /* Vertical layout: columns wrap into rows and the page scrolls down */
+  #deck.vertical { flex-wrap: wrap; overflow-x: hidden; overflow-y: auto; align-content: flex-start; scroll-snap-type: none; }
+  #deck.vertical .col { max-height: none; }
+  #deck.vertical .col-body { overflow: visible; }
+  #deck.vertical .col.collapsed { min-height: 240px; }
+  #filter { width: 170px; }
+  #filter[hidden] { display: none; }
+  .sec { font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .5px; color: var(--dim); margin-top: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
   .more { width: 100%; margin: 6px 0 4px; padding: 10px; }
   #btnShow.on { border-color: var(--accent); }
 
@@ -90,14 +120,17 @@
     justify-content: center; z-index: 50; padding: 16px; }
   #player[hidden] { display: none; }
   .pbox { width: min(1100px, 100%); background: var(--panel); border-radius: var(--radius); overflow: hidden; }
-  .pbar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
-  #ptitle { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; flex-wrap: wrap; }
+  .pbar button:disabled { opacity: .35; cursor: default; }
+  #ptitle { flex: 1 1 200px; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ppos { color: var(--dim); font-size: 12px; white-space: nowrap; }
+  #pspeed { width: auto; padding: 4px 6px; }
   .pframe { aspect-ratio: 16/9; background: #000; }
   .pframe iframe { width: 100%; height: 100%; border: 0; display: block; }
 
   /* Dialogs */
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius);
-    width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; }
+    width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; overflow: auto; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
   .dlg { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
   .dlg h2 { margin: 0; font-size: 18px; }
@@ -120,6 +153,11 @@
   @media (max-width: 700px) {
     :root { --colw: calc(100vw - 24px); }
     #chips { order: 3; flex-basis: 100%; }
+    #filter { order: 4; flex-basis: 100%; width: 100%; }
+    .hide-sm { display: none; }
+    header { gap: 6px; }
+    .actions { gap: 4px; }
+    .actions button { padding: 6px 8px; white-space: nowrap; }
     #deck { scroll-snap-type: x mandatory; }
     #player { padding: 0; }
     .pbox { border-radius: 0; }
@@ -130,10 +168,12 @@
 <header id="top">
   <div class="brand">Sub<span>Deck</span></div>
   <nav id="chips" aria-label="Columns"></nav>
+  <input type="search" id="filter" placeholder="Filter videos…" hidden>
   <div class="actions">
+    <button id="btnFilter" title="Filter videos by title, channel, or description">⌕</button>
     <span id="quota" title="Estimated YouTube API units used today. Free limit is 10,000. Resets at midnight Pacific (2 AM Central)."></span>
     <button id="btnShow" title="Switch between unwatched videos only and all videos"></button>
-    <button id="btnAdd" title="Add a column">+ Column</button>
+    <button id="btnAdd" title="Add a column">+<span class="hide-sm"> Column</span></button>
     <button id="btnRefresh" title="Refresh all columns">⟳</button>
     <button id="btnMenu" title="Settings">☰</button>
   </div>
@@ -146,11 +186,14 @@
 <div id="player" hidden>
   <div class="pbox">
     <div class="pbar">
-      <span id="ptitle"></span>
+      <button id="pprev" title="Previous video">⏮</button>
+      <button id="pnext" title="Next video">⏭</button>
+      <span id="ptitle"></span><span id="ppos"></span>
+      <select id="pspeed" title="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select>
       <a id="pyt" target="_blank" rel="noopener">Open on YouTube</a>
       <button id="pclose" title="Close (Esc)">✕</button>
     </div>
-    <div class="pframe"><iframe id="pframe" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <div class="pframe" id="pwrap"></div>
   </div>
 </div>
 
@@ -223,7 +266,35 @@
     <div class="row"><span id="mnAccount" style="flex:1"></span><button id="mnSign"></button></div>
     <div class="row"><span id="mnSync" style="flex:1"></span><button id="mnSyncBtn">Sync now</button></div>
     <div class="note">Columns and watched marks sync between your devices through a hidden SubDeck folder in your Google Drive. SubDeck can't see any of your other Drive files.</div>
-    <div class="row"><label>Play videos in<select id="mnPlay"><option value="deck">The deck (pop-up player)</option><option value="youtube">YouTube (app on phone)</option></select></label></div>
+
+    <div class="sec">Layout <span class="note" style="text-transform:none;letter-spacing:0;font-weight:400">· these settings are for this device</span></div>
+    <div class="seg"><label><input type="radio" name="layout" data-s="layout" value="horizontal">Horizontal (side by side)</label><label><input type="radio" name="layout" data-s="layout" value="vertical">Vertical (rows)</label></div>
+    <div class="row">
+      <label>Video style<select data-s="cardStyle"><option value="large">Large thumbnails</option><option value="compact">Compact list</option></select></label>
+      <label>Videos per column in vertical layout<select data-s="perCell" data-num><option>3</option><option>5</option><option>8</option><option>10</option><option>15</option></select></label>
+    </div>
+    <label class="check"><input type="checkbox" data-s="showDesc"> Show video descriptions</label>
+    <label class="check"><input type="checkbox" data-s="hideCollapsed"> Hide collapsed columns (their tab at the top still opens them)</label>
+
+    <div class="sec">Playback</div>
+    <div class="row">
+      <label>Play videos in<select id="mnPlay" data-s="playIn"><option value="deck">The deck (pop-up player)</option><option value="youtube">YouTube (app on phone)</option></select></label>
+      <label>Default speed<select data-s="speed" data-num><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1× (normal)</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option></select></label>
+    </div>
+    <div class="row"><label>Mark videos as watched<select data-s="markOn"><option value="open">When I open them</option><option value="end">When they finish (pop-up player only)</option><option value="manual">Only when I tap ✓</option></select></label></div>
+    <label class="check"><input type="checkbox" data-s="autoNext"> When a video ends, play the next one in its column</label>
+    <div class="note">Video quality can't be set by apps anymore; use the gear icon inside the player.</div>
+
+    <div class="sec">Play All (▶ on a column)</div>
+    <div class="row"><label>Start from<select data-s="playFrom"><option value="top">Top of the column</option><option value="bottom">Bottom of the column</option></select></label></div>
+    <label class="check"><input type="checkbox" data-s="skipWatched"> Skip videos already watched</label>
+
+    <div class="sec">Notifications</div>
+    <label class="check"><input type="checkbox" data-s="notify"> Tell me when columns get new videos (while SubDeck is open)</label>
+    <label class="check"><input type="checkbox" data-s="notifySound"> Play a sound too</label>
+    <div class="note" id="stNotifyNote"></div>
+
+    <div class="sec">Advanced</div>
     <div class="row"><label>Google OAuth Client ID<input type="text" id="mnClient" placeholder="xxxx.apps.googleusercontent.com"></label></div>
     <div class="note">Backup: export saves your columns and watched marks to a file; importing one adds its watched marks to this device's.</div>
     <div class="btns" style="justify-content:flex-start">
@@ -261,7 +332,11 @@ const store = {
 
 const isTouch = matchMedia("(pointer: coarse)").matches;
 const state = {
-  settings: Object.assign({ clientId: DEFAULT_CLIENT_ID, playIn: isTouch ? "youtube" : "deck", hideWatched: true }, store.get("settings", {})),
+  settings: Object.assign({
+    clientId: DEFAULT_CLIENT_ID, playIn: isTouch ? "youtube" : "deck", hideWatched: true,
+    layout: "horizontal", cardStyle: "large", perCell: 5, showDesc: false, hideCollapsed: false,
+    speed: 1, markOn: "open", autoNext: true, playFrom: "top", skipWatched: true, notify: false, notifySound: false,
+  }, store.get("settings", {})),
   watched: store.get("watched", {}), // videoId -> time marked
   columns: store.get("columns", []),
   token: null, tokenExp: 0, subs: null, playlists: null,
@@ -469,7 +544,7 @@ async function signIn(forceConsent) {
   try {
     await requestToken(forceConsent === true); hideBanner(); renderWelcome();
     if (!state.drive) showBanner("Sync between devices is off because Drive access wasn't allowed.", "Turn on sync", () => signIn(true));
-    await syncNow(); refreshAll(false);
+    await syncNow(); await ensureAvatars(); refreshAll(false);
   } catch (e) { showBanner("Sign-in didn't finish: " + e.message); }
 }
 function signOut() {
@@ -516,8 +591,19 @@ async function loadSubs(force) {
     for (const it of d.items || []) list.push({ id: it.snippet.resourceId.channelId, title: it.snippet.title, thumb: it.snippet.thumbnails?.default?.url || "" });
     pageToken = d.nextPageToken || "";
   } while (pageToken);
-  store.set("subs", { at: Date.now(), list });
+  store.set("subs", { at: Date.now(), list }); subsMap = null;
   return (state.subs = list);
+}
+// Channel pictures come free with the subscription list (already loaded for the column editor).
+let subsMap = null;
+function avatarOf(cid) {
+  if (!subsMap) subsMap = Object.fromEntries((state.subs || store.get("subs")?.list || []).map((s) => [s.id, s.thumb]));
+  return subsMap[cid] || "";
+}
+// Fetch the subscription list once (about 1 quota unit per 50 subscriptions) so columns get channel pictures.
+async function ensureAvatars() {
+  if (store.get("subs") || !signedIn() || !state.columns.some((c) => c.type === "channels")) return;
+  try { await loadSubs(); renderDeck(); } catch {}
 }
 async function loadMyPlaylists() {
   if (state.playlists) return state.playlists;
@@ -529,13 +615,15 @@ async function loadMyPlaylists() {
   } while (pageToken);
   return (state.playlists = list);
 }
+// First ~110 characters of the description, on one line (kept short so long lists fit in storage).
+const shortDesc = (d) => { const t = String(d || "").replace(/\s+/g, " ").trim(); return t.length > 110 ? t.slice(0, 107) + "…" : t; };
 function fromPlaylistItem(it) {
   const s = it.snippet || {}; const id = it.contentDetails?.videoId || s.resourceId?.videoId;
   if (!id || s.title === "Private video" || s.title === "Deleted video") return null;
   return {
     id, title: s.title, channel: s.videoOwnerChannelTitle || s.channelTitle, channelId: s.videoOwnerChannelId || s.channelId,
     published: it.contentDetails?.videoPublishedAt || s.publishedAt, added: s.publishedAt,
-    thumb: s.thumbnails?.medium?.url || s.thumbnails?.default?.url || "",
+    thumb: s.thumbnails?.medium?.url || s.thumbnails?.default?.url || "", desc: shortDesc(s.description),
   };
 }
 async function channelUploads(channelId, n) {
@@ -564,7 +652,7 @@ async function playlistVideos(col, onProgress) {
   return items;
 }
 // Smaller records so long histories fit in the browser's storage (thumbnail is rebuilt from the ID).
-const slim = (v) => ({ id: v.id, title: v.title, channel: v.channel, published: v.published, dur: v.dur, views: v.views, live: v.live });
+const slim = (v) => ({ id: v.id, title: v.title, channel: v.channel, published: v.published, dur: v.dur, views: v.views, live: v.live, desc: v.desc });
 const thumbOf = (v) => v.thumb || `https://i.ytimg.com/vi/${encodeURIComponent(v.id)}/mqdefault.jpg`;
 const byDate = (oldest) => (a, b) => oldest ? String(a.published).localeCompare(String(b.published)) : String(b.published).localeCompare(String(a.published));
 async function searchVideos(col) {
@@ -577,6 +665,7 @@ async function searchVideos(col) {
   return (d.items || []).filter((it) => it.id?.videoId).map((it) => ({
     id: it.id.videoId, title: decodeEntities(it.snippet.title), channel: decodeEntities(it.snippet.channelTitle),
     channelId: it.snippet.channelId, published: it.snippet.publishedAt, thumb: it.snippet.thumbnails?.medium?.url || "",
+    desc: shortDesc(decodeEntities(it.snippet.description || "")),
   }));
 }
 // Adds duration, views, live status. Also drops videos that are private or removed.
@@ -587,11 +676,11 @@ async function enrich(items) {
     for (const v of d.items || []) map[v.id] = {
       dur: parseDur(v.contentDetails?.duration), views: +v.statistics?.viewCount || 0,
       live: v.snippet?.liveBroadcastContent || "none",
-      published: v.snippet?.publishedAt,
+      published: v.snippet?.publishedAt, fullDesc: shortDesc(v.snippet?.description),
     };
   }
   const seen = new Set();
-  return items.filter((v) => map[v.id] && !seen.has(v.id) && seen.add(v.id)).map((v) => ({ ...v, ...map[v.id], published: v.published || map[v.id].published }));
+  return items.filter((v) => map[v.id] && !seen.has(v.id) && seen.add(v.id)).map((v) => { const m = map[v.id]; const { fullDesc, ...rest } = m; return { ...v, ...rest, published: v.published || m.published, desc: v.desc || fullDesc }; });
 }
 
 /* ---------- columns ---------- */
@@ -637,6 +726,7 @@ async function loadColumn(col, force) {
       fresh = (await enrich(fresh)).filter((v) => !+col.minDur || v.live !== "none" || v.dur >= +col.minDur).map(slim);
       const seen = new Set();
       items = fresh.concat(prev).filter((v) => !seen.has(v.id) && seen.add(v.id)).sort(byDate(col.chOrder === "oldest"));
+      if (!force && prev.length) notifyNew(col, findNew(prev, fresh));
       const rec = { at: Date.now(), items };
       if (!putCol(col.id, rec)) setStatus(col, `${items.length} videos is more than this browser can save offline; they'll reload each visit`);
       else setStatus(col, fresh.length ? `Updated just now · ${fresh.length} new` : "Updated just now");
@@ -661,6 +751,7 @@ async function loadColumn(col, force) {
     if (col.type === "channels") items = items.slice(0, +col.limit || 60).sort(byDate(col.chOrder === "oldest"));
     if (items.length > 200) items = items.map(slim);
 
+    if (!force) notifyNew(col, findNew(cached?.items, items));
     const rec = { at: Date.now(), items };
     putCol(col.id, rec);
     renderItems(col, items);
@@ -678,22 +769,44 @@ async function refreshAll(force) {
 }
 
 /* ---------- rendering ---------- */
+function colIcon(col) {
+  if (col.type === "playlist") return `<span class="avatar" title="Playlist">≡</span>`;
+  if (col.type === "search") return `<span class="avatar" title="Search">⌕</span>`;
+  const ids = col.channelIds || [];
+  if (col.all || ids.length !== 1) return `<span class="avatar" title="Several channels">▦</span>`;
+  const url = avatarOf(ids[0]);
+  return `<span class="avatar">${url ? `<img alt="" loading="lazy" src="${esc(url)}">` : "●"}</span>`;
+}
+function applyLayout() {
+  const d = $("#deck");
+  d.classList.toggle("vertical", state.settings.layout === "vertical");
+  d.classList.toggle("compact", state.settings.cardStyle === "compact");
+}
 function renderDeck() {
   const deck = $("#deck"), chips = $("#chips");
+  applyLayout();
   deck.innerHTML = ""; chips.innerHTML = "";
   if (!state.columns.length) {
     deck.innerHTML = `<div class="empty" style="margin:auto">No columns yet. Tap <b>+ Column</b> to add one.</div>`;
   }
   for (const col of state.columns) {
-    const sec = document.createElement("section");
-    sec.className = "col"; sec.id = "col-" + col.id; sec.dataset.id = col.id;
-    sec.innerHTML = `<div class="col-head"><div class="col-title" title="${esc(col.title)}">${esc(col.title)}</div><span class="cnt"></span>
-      <button data-act="allwatched" title="Mark everything in this column as watched">Mark all</button><button data-act="refresh" title="Refresh now">⟳</button><button data-act="edit" title="Edit column">✎</button></div>
-      <div class="col-status"></div><div class="col-body"></div>`;
-    deck.append(sec);
     const chip = document.createElement("button");
-    chip.className = "chip"; chip.textContent = col.title; chip.dataset.id = col.id;
+    chip.className = "chip" + (col.collapsed ? " collapsed" : ""); chip.textContent = col.title; chip.dataset.id = col.id;
+    chip.title = col.collapsed ? "Collapsed. Tap to open" : col.title;
     chips.append(chip);
+    if (col.collapsed && state.settings.hideCollapsed) continue;
+    const sec = document.createElement("section");
+    sec.id = "col-" + col.id; sec.dataset.id = col.id;
+    if (col.collapsed) {
+      sec.className = "col collapsed"; sec.title = "Open " + col.title;
+      sec.innerHTML = `${colIcon(col)}<span class="cnt"></span><span class="ctitle">${esc(col.title)}</span>`;
+    } else {
+      sec.className = "col";
+      sec.innerHTML = `<div class="col-head">${colIcon(col)}<div class="col-title" title="${esc(col.title)}">${esc(col.title)}</div><span class="cnt"></span></div>
+        <div class="col-sub"><span class="col-status"></span><button class="ic" data-act="playall" title="Play all (settings: start from top or bottom)">▶</button><button class="ic" data-act="allwatched" title="Mark everything in this column as watched">✓ All</button><button class="ic" data-act="refresh" title="Refresh now">⟳</button><button class="ic" data-act="edit" title="Edit column">✎</button><button class="ic" data-act="collapse" title="Collapse column">–</button></div>
+        <div class="col-body"></div>`;
+    }
+    deck.append(sec);
     const cached = getCol(col.id);
     if (cached) { renderItems(col, cached.items); setStatus(col, "Saved " + ago(new Date(cached.at).toISOString())); }
     else { renderItems(col, null); if (!signedIn()) setStatus(col, "Sign in to load"); }
@@ -704,18 +817,33 @@ function renderDeck() {
 function rerenderAll() {
   for (const col of state.columns) { const c = getCol(col.id); if (c) renderItems(col, c.items); }
 }
+function toggleCollapse(id, open) {
+  const col = state.columns.find((c) => c.id === id); if (!col) return;
+  col.collapsed = open === undefined ? !col.collapsed : !open;
+  saveColumns(); renderDeck(); // collapsed state is part of the column, so it syncs to your other devices
+  if (!col.collapsed) setTimeout(() => colEl(id)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" }), 50);
+}
+let filterText = "";
+const matchesFilter = (v) => !filterText || [v.title, v.channel, v.desc].some((t) => String(t || "").toLowerCase().includes(filterText));
+// The videos a column shows right now, in order (watched toggle + filter applied).
+function shownItems(col) {
+  const items = getCol(col.id)?.items || [];
+  return items.filter((v) => (!state.settings.hideWatched || !isWatched(v.id)) && matchesFilter(v));
+}
 function renderItems(col, items) {
-  const sec = colEl(col.id), body = sec?.querySelector(".col-body"); if (!body) return;
-  const cnt = sec.querySelector(".cnt");
-  if (!items) { body.innerHTML = `<div class="empty">Nothing loaded yet.</div>`; cnt.textContent = ""; return; }
-  const unwatched = items.filter((v) => !isWatched(v.id)).length;
-  cnt.textContent = items.length ? unwatched + " new" : "";
+  const sec = colEl(col.id); if (!sec) return;
+  const cnt = sec.querySelector(".cnt"), body = sec.querySelector(".col-body");
+  const unwatched = items ? items.filter((v) => !isWatched(v.id)).length : 0;
+  if (cnt) cnt.textContent = items?.length ? unwatched + " new" : "";
+  if (!body) return; // collapsed column: just the count
+  if (!items) { body.innerHTML = `<div class="empty">Nothing loaded yet.</div>`; return; }
   if (!items.length) { body.innerHTML = `<div class="empty">No videos found.</div>`; return; }
-  const shown = state.settings.hideWatched ? items.filter((v) => !isWatched(v.id)) : items;
-  if (!shown.length) { body.innerHTML = `<div class="empty">All caught up. Nothing unwatched here.</div>`; return; }
-  // Long lists draw 100 at a time; "Show more" adds the next 100.
-  const limit = shownLimit[col.id] || PAGE, left = shown.length - limit;
-  const keepScroll = body.scrollTop;
+  const shown = items.filter((v) => (!state.settings.hideWatched || !isWatched(v.id)) && matchesFilter(v));
+  if (!shown.length) { body.innerHTML = `<div class="empty">${filterText ? "No videos match the filter." : "All caught up. Nothing unwatched here."}</div>`; return; }
+  // Horizontal layout draws 100 at a time; vertical shows the chosen number per column. "Show more" adds the next batch.
+  const step = state.settings.layout === "vertical" ? +state.settings.perCell || 5 : PAGE;
+  const limit = shownLimit[col.id] || step, left = shown.length - limit;
+  const keepScroll = body.scrollTop, desc = state.settings.showDesc;
   body.innerHTML = shown.slice(0, limit).map((v) => {
     const w = isWatched(v.id);
     const badge = v.live === "live" ? `<span class="badge live">LIVE</span>`
@@ -726,9 +854,9 @@ function renderItems(col, items) {
     return `<div class="card${w ? " watched" : ""}"><a class="vid" href="https://www.youtube.com/watch?v=${encodeURIComponent(v.id)}" target="_blank" rel="noopener"
       data-vid="${esc(v.id)}" data-title="${esc(v.title)}" title="${esc(v.title)}">
       <div class="thumb"><img loading="lazy" alt="" src="${esc(thumbOf(v))}">${badge}</div>
-      <div class="meta"><div class="vt">${esc(v.title)}</div><div class="vc">${bits}</div></div></a>
+      <div class="meta"><div class="vt">${esc(v.title)}</div>${desc && v.desc ? `<div class="vd">${esc(v.desc)}</div>` : ""}<div class="vc">${bits}</div></div></a>
       <button class="wbtn" data-w="${esc(v.id)}" title="${w ? "Mark as unwatched" : "Mark as watched"}">${w ? "✓ Watched" : "✓"}</button></div>`;
-  }).join("") + (left > 0 ? `<button class="more" data-act="more">Show ${Math.min(PAGE, left)} more (${left} left)</button>` : "");
+  }).join("") + (left > 0 ? `<button class="more" data-act="more">Show ${Math.min(step, left)} more (${left} left)</button>` : "");
   body.scrollTop = keepScroll;
 }
 const PAGE = 100, shownLimit = {};
@@ -780,50 +908,181 @@ function showBanner(text, btnText, onClick) {
 function hideBanner() { $("#banner").hidden = true; measureHeader(); }
 $("#bannerX").onclick = hideBanner;
 
-/* ---------- player ---------- */
-function play(id, title) {
-  $("#ptitle").textContent = title; $("#pyt").href = "https://www.youtube.com/watch?v=" + encodeURIComponent(id);
-  $("#pframe").src = "https://www.youtube.com/embed/" + encodeURIComponent(id) + "?autoplay=1&rel=0";
-  $("#player").hidden = false;
+/* ---------- player (YouTube's player API: speed, end-of-video, play next) ---------- */
+const watchUrl = (id) => "https://www.youtube.com/watch?v=" + encodeURIComponent(id);
+let ytApi = null;
+function loadYtApi() {
+  if (window.YT?.Player) return Promise.resolve(window.YT);
+  if (ytApi) return ytApi;
+  ytApi = new Promise((resolve, reject) => {
+    const prev = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => { prev?.(); resolve(window.YT); };
+    const sc = document.createElement("script"); sc.src = "https://www.youtube.com/iframe_api";
+    sc.onerror = () => { ytApi = null; reject(new Error("player didn't load")); };
+    document.head.append(sc);
+    setTimeout(() => reject(new Error("player timed out")), 15000);
+  });
+  return ytApi;
 }
-function closePlayer() { $("#pframe").src = "about:blank"; $("#player").hidden = true; }
+const P = { player: null, queue: [], idx: 0, colId: null, rateSet: false, speed: 1, fallback: false };
+function columnOf(id) { return state.columns.find((c) => c.id === id); }
+// Queue when you click one video: it, then (if "play next" is on) the rest of its column as shown.
+function queueFrom(col, startId) {
+  let list = shownItems(col);
+  if (!list.some((v) => v.id === startId)) list = (getCol(col.id)?.items || []).filter((v) => v.id === startId);
+  if (state.settings.skipWatched) list = list.filter((v) => v.id === startId || !isWatched(v.id));
+  const idx = Math.max(0, list.findIndex((v) => v.id === startId));
+  return state.settings.autoNext ? { list: list.slice(idx), idx: 0 } : { list: [list[idx]], idx: 0 };
+}
+// Play All: the whole column from the top or bottom, optionally skipping watched videos.
+function queueAll(col) {
+  let list = (getCol(col.id)?.items || []).filter((v) => (!state.settings.skipWatched || !isWatched(v.id)) && matchesFilter(v));
+  if (state.settings.playFrom === "bottom") list = list.slice().reverse();
+  return list;
+}
+async function playQueue(list, colId) {
+  list = list.filter(Boolean).map((v) => ({ id: v.id, title: v.title }));
+  if (!list.length) { showBanner("Nothing to play here: every video is already watched."); return; }
+  P.queue = list; P.idx = 0; P.colId = colId; P.speed = +state.settings.speed || 1;
+  $("#pspeed").value = String(P.speed);
+  $("#player").hidden = false;
+  showCurrent();
+}
+async function showCurrent() {
+  const v = P.queue[P.idx]; if (!v) return closePlayer();
+  $("#ptitle").textContent = v.title; $("#ptitle").title = v.title; $("#pyt").href = watchUrl(v.id);
+  $("#ppos").textContent = P.queue.length > 1 ? `${P.idx + 1} of ${P.queue.length}` : "";
+  $("#pprev").disabled = P.idx <= 0; $("#pnext").disabled = P.idx >= P.queue.length - 1;
+  if (state.settings.markOn === "open") setTimeout(() => setWatched(v.id, true), 300);
+  P.rateSet = false;
+  if (P.player?.loadVideoById) { P.player.loadVideoById(v.id); return; }
+  try {
+    const YT = await loadYtApi();
+    if (P.player?.loadVideoById) { P.player.loadVideoById(v.id); return; }
+    $("#pwrap").innerHTML = `<div id="pframe"></div>`;
+    P.fallback = false;
+    P.player = new YT.Player("pframe", {
+      videoId: v.id, width: "100%", height: "100%",
+      playerVars: { autoplay: 1, rel: 0, playsinline: 1, origin: location.origin },
+      events: {
+        onReady: (e) => { e.target.playVideo(); },
+        onStateChange: onPlayerState,
+      },
+    });
+  } catch (e) {
+    // If YouTube's player script can't load, fall back to a plain embed (no speed or auto-next).
+    P.fallback = true;
+    $("#pwrap").innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(v.id)}?autoplay=1&rel=0" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
+  }
+}
+function onPlayerState(e) {
+  const v = P.queue[P.idx]; if (!v) return;
+  if (e.data === 1 && !P.rateSet) { P.rateSet = true; try { e.target.setPlaybackRate(P.speed); } catch {} } // 1 = playing
+  if (e.data === 0) { // 0 = ended
+    if (state.settings.markOn === "end") setWatched(v.id, true);
+    if (state.settings.autoNext && P.idx < P.queue.length - 1) { P.idx++; showCurrent(); }
+  }
+}
+function step(d) { const j = P.idx + d; if (j < 0 || j >= P.queue.length) return; markIfMostlyWatched(); P.idx = j; showCurrent(); }
+// "Mark when finished": skipping or closing after 90% still counts.
+function markIfMostlyWatched() {
+  const v = P.queue[P.idx];
+  if (!v || state.settings.markOn !== "end" || !P.player?.getDuration) return;
+  try { const d = P.player.getDuration(), t = P.player.getCurrentTime(); if (d > 0 && t / d >= 0.9) setWatched(v.id, true); } catch {}
+}
+function closePlayer() {
+  markIfMostlyWatched();
+  try { P.player?.destroy?.(); } catch {}
+  P.player = null; P.queue = []; $("#pwrap").innerHTML = ""; $("#player").hidden = true;
+}
 $("#pclose").onclick = closePlayer;
+$("#pprev").onclick = () => step(-1);
+$("#pnext").onclick = () => step(1);
+$("#pspeed").onchange = (e) => { P.speed = +e.target.value; try { P.player?.setPlaybackRate(P.speed); } catch {} };
 $("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#player").hidden) closePlayer(); });
 
+/* ---------- new-video notifications ---------- */
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(), o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.setValueAtTime(0.12, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+    o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.45);
+  } catch {}
+}
+function notifyNew(col, fresh) {
+  if (!state.settings.notify || !fresh.length) return;
+  const title = fresh.length === 1 ? `New in ${col.title}` : `${fresh.length} new videos in ${col.title}`;
+  let shown = false;
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {
+      const n = new Notification(title, { body: fresh.slice(0, 3).map((v) => v.title).join("\n"), icon: thumbOf(fresh[0]), tag: "subdeck-" + col.id });
+      n.onclick = () => { window.focus(); toggleCollapse(col.id, true); n.close(); };
+      shown = true;
+    } catch {} // phones need a different notification system; fall back to the bar below
+  }
+  if (!shown) showBanner(`${title}: ${fresh[0].title}`);
+  if (state.settings.notifySound) beep();
+}
+// New = not seen in this column before, not watched, and posted in the last 3 days.
+function findNew(prevItems, items) {
+  if (!prevItems?.length) return [];
+  const prev = new Set(prevItems.map((v) => v.id)), cutoff = Date.now() - 3 * 864e5;
+  return items.filter((v) => !prev.has(v.id) && !isWatched(v.id) && Date.parse(v.published) > cutoff);
+}
+
 /* ---------- deck events ---------- */
 $("#deck").addEventListener("click", (e) => {
+  const strip = e.target.closest(".col.collapsed");
+  if (strip) { toggleCollapse(strip.dataset.id, true); return; }
   const wb = e.target.closest(".wbtn");
   if (wb) { e.preventDefault(); setWatched(wb.dataset.w, !isWatched(wb.dataset.w)); return; }
   const vid = e.target.closest(".vid");
   if (vid) {
-    if (state.settings.playIn === "deck") { e.preventDefault(); play(vid.dataset.vid, vid.dataset.title); }
-    // Opening a video counts as watching it (short delay so the card doesn't vanish mid-click).
-    setTimeout(() => setWatched(vid.dataset.vid, true), 300);
+    const col = columnOf(vid.closest(".col")?.dataset.id);
+    if (state.settings.playIn === "deck" && col) { e.preventDefault(); playQueue(queueFrom(col, vid.dataset.vid).list, col.id); }
+    else if (state.settings.markOn !== "manual") setTimeout(() => setWatched(vid.dataset.vid, true), 300); // opened on YouTube
     return;
   }
   const btn = e.target.closest("button[data-act]"); if (!btn) return;
-  const col = state.columns.find((c) => c.id === btn.closest(".col").dataset.id); if (!col) return;
-  if (btn.dataset.act === "refresh") loadColumn(col, true);
-  if (btn.dataset.act === "edit") openEditor(col);
-  if (btn.dataset.act === "more") { shownLimit[col.id] = (shownLimit[col.id] || PAGE) + PAGE; renderItems(col, getCol(col.id)?.items); }
-  if (btn.dataset.act === "allwatched") {
+  const col = columnOf(btn.closest(".col")?.dataset.id); if (!col) return;
+  const act = btn.dataset.act;
+  if (act === "refresh") loadColumn(col, true);
+  if (act === "edit") openEditor(col);
+  if (act === "collapse") toggleCollapse(col.id, false);
+  if (act === "playall") playQueue(queueAll(col), col.id);
+  if (act === "more") {
+    const step = state.settings.layout === "vertical" ? +state.settings.perCell || 5 : PAGE;
+    shownLimit[col.id] = (shownLimit[col.id] || step) + step; renderItems(col, getCol(col.id)?.items);
+  }
+  if (act === "allwatched") {
     const ids = (getCol(col.id)?.items || []).filter((v) => !isWatched(v.id)).map((v) => v.id);
     if (ids.length && confirm(`Mark ${ids.length} video(s) in “${col.title}” as watched?`)) setWatched(ids, true);
   }
 });
 // Middle-click opens a new tab without a normal click; count that as watching too.
 $("#deck").addEventListener("auxclick", (e) => {
-  const vid = e.target.closest(".vid"); if (vid && e.button === 1) setTimeout(() => setWatched(vid.dataset.vid, true), 300);
+  const vid = e.target.closest(".vid");
+  if (vid && e.button === 1 && state.settings.markOn !== "manual") setTimeout(() => setWatched(vid.dataset.vid, true), 300);
+});
+let filterTimer = null;
+$("#btnFilter").onclick = () => {
+  const f = $("#filter"); f.hidden = !f.hidden; measureHeader();
+  if (!f.hidden) f.focus(); else if (filterText) { f.value = ""; filterText = ""; rerenderAll(); }
+};
+$("#filter").addEventListener("input", (e) => {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(() => { filterText = e.target.value.trim().toLowerCase(); rerenderAll(); }, 150);
 });
 function renderShowBtn() {
   const b = $("#btnShow");
-  b.textContent = state.settings.hideWatched ? "Unwatched only" : "All videos";
+  b.innerHTML = state.settings.hideWatched ? `Unwatched<span class="hide-sm"> only</span>` : `All<span class="hide-sm"> videos</span>`;
   b.classList.toggle("on", state.settings.hideWatched);
 }
 $("#btnShow").onclick = () => { state.settings.hideWatched = !state.settings.hideWatched; saveSettings(); renderShowBtn(); rerenderAll(); };
 $("#chips").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip"); if (!chip) return;
+  if (columnOf(chip.dataset.id)?.collapsed) { toggleCollapse(chip.dataset.id, true); return; }
   colEl(chip.dataset.id)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
 });
 $("#btnRefresh").onclick = () => (signedIn() ? refreshAll(true) : signIn());
@@ -965,12 +1224,41 @@ function renderMenu() {
   $("#mnAccount").textContent = signedIn() ? "Signed in with Google" : "Not signed in";
   $("#mnSign").textContent = signedIn() ? "Sign out" : "Sign in";
   renderSyncStatus();
-  $("#mnPlay").value = state.settings.playIn; $("#mnClient").value = state.settings.clientId || "";
+  $("#mnClient").value = state.settings.clientId || "";
+  for (const el of dlgMenu.querySelectorAll("[data-s]")) {
+    const v = state.settings[el.dataset.s];
+    if (el.type === "checkbox") el.checked = !!v;
+    else if (el.type === "radio") el.checked = el.value === String(v);
+    else el.value = String(v);
+  }
+  renderNotifyNote();
 }
 $("#btnMenu").onclick = () => { renderMenu(); dlgMenu.showModal(); };
 $("#mnSign").onclick = () => { dlgMenu.close(); signedIn() ? signOut() : signIn(); };
 $("#mnSyncBtn").onclick = () => { if (!signedIn()) { dlgMenu.close(); signIn(); } else if (!state.drive) { dlgMenu.close(); signIn(true); } else { $("#mnSync").textContent = "Sync: syncing…"; syncNow(); } };
-$("#mnPlay").onchange = (e) => { state.settings.playIn = e.target.value; saveSettings(); };
+// Every control marked data-s="name" edits state.settings.name and redraws.
+dlgMenu.addEventListener("change", async (e) => {
+  const el = e.target, key = el.dataset?.s; if (!key) return;
+  let v = el.type === "checkbox" ? el.checked : el.value;
+  if (el.dataset.num !== undefined) v = +v;
+  if (el.type === "radio" && !el.checked) return;
+  state.settings[key] = v; saveSettings();
+  if (key === "notify" && v && "Notification" in window && Notification.permission === "default") {
+    try { await Notification.requestPermission(); } catch {}
+  }
+  if (["layout", "perCell"].includes(key)) for (const k in shownLimit) delete shownLimit[k];
+  if (["layout", "cardStyle", "perCell", "showDesc", "hideCollapsed"].includes(key)) renderDeck();
+  if (key === "playIn" && v === "deck") loadYtApi().catch(() => {});
+  renderNotifyNote();
+});
+function renderNotifyNote() {
+  const el = $("#stNotifyNote"); if (!el) return;
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  el.textContent = !state.settings.notify ? "Alerts show while SubDeck is open in a tab (it can be in the background)."
+    : perm === "granted" ? "Alerts are on. On phones they show as a bar at the top of SubDeck instead."
+    : perm === "denied" ? "Your browser is blocking notifications for this site, so alerts show as a bar at the top of SubDeck. Allow them in the site settings (padlock icon) to get pop-ups."
+    : "Alerts will show as a bar at the top of SubDeck.";
+}
 $("#mnClient").onchange = (e) => { state.settings.clientId = e.target.value.trim(); saveSettings(); tokenClient = null; renderWelcome(); };
 $("#mnClose").onclick = () => dlgMenu.close();
 $("#mnExport").onclick = () => {
@@ -1002,6 +1290,7 @@ $("#mnClear").onclick = () => {
 renderQuota();
 renderShowBtn();
 renderDeck();
+if (state.settings.playIn === "deck") loadYtApi().catch(() => {});
 renderWelcome();
 window.addEventListener("resize", measureHeader);
 // Background refresh: only columns whose refresh time has passed, only while the tab is visible.
@@ -1013,7 +1302,8 @@ const wake = async () => {
     syncNagged = true;
     showBanner("Sync is off on this device, so columns and watched marks won't match your other devices.", "Turn on sync", () => signIn(true));
   }
-  await syncNow(); refreshAll(false);
+  await syncNow(); await ensureAvatars();
+  refreshAll(false);
 };
 setInterval(wake, 2 * MIN); // sync is cheap (Drive, not YouTube quota); refreshAll still respects each column's timer
 document.addEventListener("visibilitychange", wake);
