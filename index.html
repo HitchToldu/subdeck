@@ -324,6 +324,7 @@
     </div>
     <label class="check"><input type="checkbox" data-s="showDesc"> Show video descriptions</label>
     <label class="check"><input type="checkbox" data-s="hideCollapsed"> Hide collapsed columns (their tab at the top still opens them)</label>
+    <label class="check"><input type="checkbox" data-s="autoCollapse"> Collapse columns with nothing unwatched, and open them again when new videos arrive</label>
 
     <div class="sec">Playback</div>
     <div class="row">
@@ -386,7 +387,7 @@ const isTouch = matchMedia("(pointer: coarse)").matches;
 const state = {
   settings: Object.assign({
     clientId: DEFAULT_CLIENT_ID, playIn: isTouch ? "youtube" : "deck", hideWatched: true,
-    layout: "horizontal", cardStyle: "large", perCell: 5, showDesc: false, hideCollapsed: false,
+    layout: "horizontal", cardStyle: "large", perCell: 5, showDesc: false, hideCollapsed: false, autoCollapse: true,
     speed: 1, markOn: "open", autoNext: true, playFrom: "top", skipWatched: true, notify: false, notifySound: false,
   }, store.get("settings", {})),
   watched: store.get("watched", {}), // videoId -> time marked
@@ -961,14 +962,15 @@ function renderDeck() {
   }
   for (const col of state.columns) {
     const chip = document.createElement("button");
-    chip.className = "chip" + (col.collapsed ? " collapsed" : ""); chip.textContent = col.title; chip.dataset.id = col.id;
-    chip.title = col.collapsed ? "Collapsed. Tap to open" : col.title;
+    const shut = isCollapsed(col), auto = shut && !col.collapsed;
+    chip.className = "chip" + (shut ? " collapsed" : ""); chip.textContent = col.title; chip.dataset.id = col.id;
+    chip.title = auto ? "Nothing unwatched. Tap to open" : shut ? "Collapsed. Tap to open" : col.title;
     chips.append(chip);
-    if (col.collapsed && state.settings.hideCollapsed) continue;
+    if (shut && state.settings.hideCollapsed) continue;
     const sec = document.createElement("section");
     sec.id = "col-" + col.id; sec.dataset.id = col.id;
-    if (col.collapsed) {
-      sec.className = "col collapsed"; sec.title = "Open " + col.title;
+    if (shut) {
+      sec.className = "col collapsed"; sec.title = (auto ? "Nothing unwatched. Open " : "Open ") + col.title;
       sec.innerHTML = `${colIcon(col)}<span class="cnt"></span><span class="ctitle">${esc(col.title)}</span>`;
     } else {
       sec.className = "col";
@@ -987,24 +989,48 @@ function renderDeck() {
   measureHeader();
 }
 function renderCollapseAllBtn() {
-  const b = $("#btnCollapseAll"), anyOpen = state.columns.some((c) => !c.collapsed);
+  const b = $("#btnCollapseAll"), anyOpen = state.columns.some((c) => !isCollapsed(c));
   b.hidden = !state.columns.length;
   b.innerHTML = anyOpen ? `⊟<span class="hide-sm"> Collapse all</span>` : `⊞<span class="hide-sm"> Expand all</span>`;
   b.title = anyOpen ? "Collapse every column" : "Expand every column";
 }
 $("#btnCollapseAll").onclick = () => {
-  const collapse = state.columns.some((c) => !c.collapsed);
-  for (const c of state.columns) c.collapsed = collapse;
+  const collapse = state.columns.some((c) => !isCollapsed(c));
+  for (const c of state.columns) { c.collapsed = collapse; if (collapse) peek.delete(c.id); else if (autoEmpty(c)) peek.add(c.id); }
   saveColumns(); renderDeck(); // syncs to your other devices like single collapses
 };
 function rerenderAll() {
   for (const col of state.columns) { const c = getCol(col.id); if (c) renderItems(col, c.items); }
 }
+// Auto-collapse: a loaded column with nothing unwatched shows collapsed, without touching col.collapsed (the
+// manual, synced setting), so it opens by itself once new videos arrive. Opening one by hand ("peek") keeps it
+// open on this device until it has unwatched videos again or you collapse it.
+const peek = new Set();
+function autoEmpty(col, items = getCol(col.id)?.items) {
+  return !!state.settings.autoCollapse && Array.isArray(items) && !items.some((v) => !isWatched(v.id));
+}
+const isCollapsed = (col, items) => !!col.collapsed || (autoEmpty(col, items) && !peek.has(col.id));
+let deckTimer = 0;
+function rerenderDeckSoon() { // keeps every scroll position while columns change shape
+  if (deckTimer) return;
+  deckTimer = setTimeout(() => {
+    deckTimer = 0;
+    const deck = $("#deck"), left = deck.scrollLeft, top = deck.scrollTop, tops = {};
+    deck.querySelectorAll(".col").forEach((c) => { const b = c.querySelector(".col-body"); if (b) tops[c.dataset.id] = b.scrollTop; });
+    renderDeck();
+    deck.querySelectorAll(".col").forEach((c) => { const b = c.querySelector(".col-body"); if (b && tops[c.dataset.id]) b.scrollTop = tops[c.dataset.id]; });
+    deck.scrollLeft = left; deck.scrollTop = top;
+  }, 0);
+}
 function toggleCollapse(id, open) {
   const col = state.columns.find((c) => c.id === id); if (!col) return;
-  col.collapsed = open === undefined ? !col.collapsed : !open;
-  saveColumns(); renderDeck(); // collapsed state is part of the column, so it syncs to your other devices
-  if (!col.collapsed) setTimeout(() => colEl(id)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" }), 50);
+  const want = open === undefined ? isCollapsed(col) : !!open, was = col.collapsed;
+  if (want) { col.collapsed = false; if (autoEmpty(col)) peek.add(id); }
+  else if (autoEmpty(col) && !col.collapsed) peek.delete(id); // goes back to auto-collapsed
+  else col.collapsed = true;
+  if (col.collapsed !== was) saveColumns(); // the manual collapsed state is part of the column, so it syncs
+  renderDeck();
+  if (want) setTimeout(() => colEl(id)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" }), 50);
 }
 let filterText = "";
 const matchesFilter = (v) => !filterText || [v.title, v.channel, v.desc].some((t) => String(t || "").toLowerCase().includes(filterText));
@@ -1014,7 +1040,12 @@ function shownItems(col) {
   return items.filter((v) => (!state.settings.hideWatched || !isWatched(v.id)) && matchesFilter(v));
 }
 function renderItems(col, items) {
-  const sec = colEl(col.id); if (!sec) return;
+  const sec = colEl(col.id);
+  if (items && !autoEmpty(col, items)) peek.delete(col.id);
+  // Column changed between empty and not: redraw the deck so it collapses or opens.
+  if (state.columns.includes(col) && (sec ? sec.classList.contains("collapsed") : true) !== isCollapsed(col, items || undefined)
+      && (sec || !state.settings.hideCollapsed || !isCollapsed(col, items || undefined))) rerenderDeckSoon();
+  if (!sec) return;
   const cnt = sec.querySelector(".cnt"), body = sec.querySelector(".col-body");
   const unwatched = items ? items.filter((v) => !isWatched(v.id)).length : 0;
   if (cnt) cnt.textContent = items?.length ? unwatched + " new" : "";
@@ -1331,7 +1362,8 @@ function renderShowBtn() {
 $("#btnShow").onclick = () => { state.settings.hideWatched = !state.settings.hideWatched; saveSettings(); renderShowBtn(); rerenderAll(); };
 $("#chips").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip"); if (!chip) return;
-  if (columnOf(chip.dataset.id)?.collapsed) { toggleCollapse(chip.dataset.id, true); return; }
+  const cc = columnOf(chip.dataset.id);
+  if (cc && isCollapsed(cc)) { toggleCollapse(chip.dataset.id, true); return; }
   colEl(chip.dataset.id)?.scrollIntoView({ behavior: "smooth", inline: "start", block: "nearest" });
 });
 $("#btnRefresh").onclick = () => (signedIn() ? refreshAll(true) : signIn());
@@ -1610,7 +1642,7 @@ dlgMenu.addEventListener("change", async (e) => {
     try { await Notification.requestPermission(); } catch {}
   }
   if (["layout", "perCell"].includes(key)) for (const k in shownLimit) delete shownLimit[k];
-  if (["layout", "cardStyle", "perCell", "showDesc", "hideCollapsed"].includes(key)) renderDeck();
+  if (["layout", "cardStyle", "perCell", "showDesc", "hideCollapsed", "autoCollapse"].includes(key)) renderDeck();
   if (key === "playIn" && v === "deck") loadYtApi().catch(() => {});
   renderNotifyNote();
 });
