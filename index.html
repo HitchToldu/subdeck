@@ -266,6 +266,7 @@
         <div id="plListStep" hidden>
           <div class="row" style="margin-bottom:8px"><button type="button" id="edPlBack">← Channels</button><b id="edPlChanName" style="flex:1"></b></div>
           <input type="search" id="edPlFilter2" placeholder="Filter playlists…">
+          <div class="note" id="edPlMultiNote" style="margin-top:6px" hidden>Tap every playlist you want. Each one becomes its own column. Use ← Channels to add playlists from another channel too.</div>
           <div class="sublist" id="edPlList" style="margin-top:8px"></div>
         </div>
       </div>
@@ -1354,6 +1355,7 @@ function openEditor(col) {
   $("#edPer").value = String(editing.perChannel); $("#edLimit").value = String(editing.limit); $("#edChOrder").value = editing.chOrder || "newest";
   $("#edPlId").value = editing.playlistId || ""; $("#edPlOrder").value = editing.plOrder;
   $("#plChanStep").hidden = false; $("#plListStep").hidden = true; $("#edPlFilter").value = "";
+  editing.plPicks = []; // new columns only: several playlists picked at once, one column each
   const plsrc = editing.plChannelId || !editing.playlistId ? "follow" : editing.plChannelTitle === "your playlist" ? "mine" : "link";
   dlgEdit.querySelector(`input[name=plsrc][value=${plsrc}]`).checked = true;
   $("#edQuery").value = editing.query || ""; $("#edOrder").value = editing.filters.order;
@@ -1431,6 +1433,7 @@ function showPlSource() {
 }
 dlgEdit.querySelectorAll("input[name=plsrc]").forEach((r) => r.addEventListener("change", showPlSource));
 function fillPlaylists() { showPlSource(); renderPlChosen(); }
+dlgEdit.querySelectorAll("input[name=plsrc]").forEach((r) => r.addEventListener("change", renderPlChosen));
 async function fillPlChans() {
   const box = $("#edPlChans");
   if (!state.subs) {
@@ -1440,14 +1443,15 @@ async function fillPlChans() {
   }
   const q = $("#edPlFilter").value.trim().toLowerCase();
   const list = state.subs.filter((c) => !q || c.title.toLowerCase().includes(q));
-  box.innerHTML = list.length ? list.map((c) => `<div class="sub" data-cid="${esc(c.id)}" data-name="${esc(c.title)}"><img loading="lazy" alt="" src="${esc(c.thumb)}"><span>${esc(c.title)}</span><span class="n">›</span></div>`).join("") : `<div class="empty">No matches.</div>`;
+  const picked = {}; (editing.plPicks || []).forEach((p) => (picked[p.channelId] = (picked[p.channelId] || 0) + 1));
+  box.innerHTML = list.length ? list.map((c) => `<div class="sub${picked[c.id] ? " sel" : ""}" data-cid="${esc(c.id)}" data-name="${esc(c.title)}"><img loading="lazy" alt="" src="${esc(c.thumb)}"><span>${esc(c.title)}</span><span class="n">${picked[c.id] ? picked[c.id] + " picked " : ""}›</span></div>`).join("") : `<div class="empty">No matches.</div>`;
 }
 $("#edPlFilter").addEventListener("input", fillPlChans);
 $("#edPlChans").addEventListener("click", async (e) => {
   const row = e.target.closest(".sub[data-cid]"); if (!row) return;
   const cid = row.dataset.cid, name = row.dataset.name;
   $("#plChanStep").hidden = true; $("#plListStep").hidden = false;
-  $("#edPlChanName").textContent = name; $("#edPlFilter2").value = "";
+  $("#edPlChanName").textContent = name; $("#edPlFilter2").value = ""; $("#edPlMultiNote").hidden = !editing._new;
   $("#edPlList").dataset.cid = cid; $("#edPlList").dataset.cname = name;
   $("#edPlList").innerHTML = `<div class="empty">Loading playlists…</div>`;
   try { await loadChannelPlaylists(cid); renderPlList(); }
@@ -1458,15 +1462,22 @@ function renderPlList() {
   const q = $("#edPlFilter2").value.trim().toLowerCase();
   const shown = list.filter((p) => !q || p.title.toLowerCase().includes(q));
   box.innerHTML = !list.length ? `<div class="empty">This channel has no public playlists.</div>`
-    : shown.length ? shown.map((p) => `<div class="sub pl${p.id === editing.playlistId ? " sel" : ""}" data-pid="${esc(p.id)}"><img loading="lazy" alt="" src="${esc(p.thumb)}"><span>${esc(p.title)}</span><span class="n">${p.count} videos</span></div>`).join("")
+    : shown.length ? shown.map((p) => { const on = isPlPicked(p.id);
+        return `<div class="sub pl${on ? " sel" : ""}" data-pid="${esc(p.id)}"><img loading="lazy" alt="" src="${esc(p.thumb)}"><span>${on && editing._new ? "✓ " : ""}${esc(p.title)}</span><span class="n">${p.count} videos</span></div>`; }).join("")
     : `<div class="empty">No matches.</div>`;
 }
 $("#edPlFilter2").addEventListener("input", renderPlList);
-$("#edPlBack").onclick = () => { $("#plListStep").hidden = true; $("#plChanStep").hidden = false; };
+$("#edPlBack").onclick = () => { $("#plListStep").hidden = true; $("#plChanStep").hidden = false; fillPlChans(); };
+function isPlPicked(id) { return editing._new ? (editing.plPicks || []).some((x) => x.id === id) : id === editing.playlistId; }
 $("#edPlList").addEventListener("click", (e) => {
   const row = e.target.closest(".sub[data-pid]"); if (!row) return;
   const box = $("#edPlList"), p = (chanPlaylists[box.dataset.cid] || []).find((x) => x.id === row.dataset.pid); if (!p) return;
-  pickPlaylist({ id: p.id, title: p.title, channelId: box.dataset.cid, channelTitle: box.dataset.cname });
+  const pick = { id: p.id, title: p.title, channelId: box.dataset.cid, channelTitle: box.dataset.cname };
+  if (editing._new) { // adding: tap to toggle, so several playlists can be picked in one go
+    const i = editing.plPicks.findIndex((x) => x.id === p.id);
+    if (i >= 0) editing.plPicks.splice(i, 1); else editing.plPicks.push(pick);
+    renderPlChosen();
+  } else pickPlaylist(pick);
   renderPlList();
 });
 function pickPlaylist(p) {
@@ -1475,6 +1486,12 @@ function pickPlaylist(p) {
   $("#edPlId").value = p.id; renderPlChosen();
 }
 function renderPlChosen() {
+  const picks = editing._new && plSource() === "follow" ? editing.plPicks || [] : [];
+  if (picks.length) {
+    $("#edPlChosen").textContent = (picks.length === 1 ? "Selected: " : `${picks.length} selected (one column each): `)
+      + picks.map((p) => `${p.title} (${p.channelTitle})`).join(", ");
+    return;
+  }
   $("#edPlChosen").textContent = editing.playlistId
     ? "Selected: " + (editing.plTitle || editing.playlistId) + (editing.plChannelTitle ? ` (${editing.plChannelTitle})` : "") : "";
 }
@@ -1507,7 +1524,11 @@ $("#edSave").onclick = () => {
     const names = Object.values(c.channelNames || {});
     c.title = typed || (c.all ? "All subscriptions" : c.channelIds.length === 1 ? names[0] || "1 channel" : `${names[0] || "Channel"} + ${c.channelIds.length - 1} more`);
   } else if (t === "playlist") {
-    c.playlistId = parsePlaylistId($("#edPlId").value); c.plOrder = $("#edPlOrder").value;
+    c.plOrder = $("#edPlOrder").value;
+    const picks = c._new && plSource() === "follow" ? c.plPicks || [] : [];
+    if (picks.length > 1) return saveManyPlaylists(c, picks);
+    if (picks.length === 1) Object.assign(c, { playlistId: picks[0].id, plTitle: picks[0].title, plChannelId: picks[0].channelId, plChannelTitle: picks[0].channelTitle });
+    else c.playlistId = parsePlaylistId($("#edPlId").value);
     if (!c.playlistId) return alert("Choose a playlist or paste a playlist link.");
     c.title = typed || c.plTitle || "Playlist";
   } else if (t === "later") {
@@ -1521,7 +1542,7 @@ $("#edSave").onclick = () => {
     c.title = typed || `“${c.query}”`;
   }
   c.autoTitle = !typed;
-  delete c._new;
+  delete c._new; delete c.plPicks;
   const i = state.columns.findIndex((x) => x.id === c.id), old = state.columns[i];
   // Keep saved videos when only the name or order changed (no need to re-download a whole channel).
   const dataChanged = !old || dataKey(old) !== dataKey(c);
@@ -1532,6 +1553,19 @@ $("#edSave").onclick = () => {
   if (dataChanged) loadColumn(c, true);
   setTimeout(() => colEl(c.id)?.scrollIntoView({ behavior: "smooth", inline: "start" }), 50);
 };
+// Several playlists picked at once: one column per playlist, named after the playlist.
+function saveManyPlaylists(base, picks) {
+  const have = new Set(state.columns.filter((x) => x.type === "playlist").map((x) => x.playlistId));
+  const fresh = picks.filter((p) => !have.has(p.id));
+  const cols = fresh.map((p) => Object.assign(blankColumn(), { type: "playlist", minDur: base.minDur, plOrder: base.plOrder, playlistId: p.id,
+    plTitle: p.title, plChannelId: p.channelId, plChannelTitle: p.channelTitle, title: p.title, autoTitle: true }));
+  if (!cols.length) return alert("You already have a column for each of those playlists.");
+  state.columns.push(...cols);
+  saveColumns(); dlgEdit.close(); renderDeck(); renderWelcome();
+  cols.forEach((c) => loadColumn(c, true));
+  if (cols.length < picks.length) setTimeout(() => alert(`Added ${cols.length} columns. Skipped ${picks.length - cols.length} you already had.`), 100);
+  setTimeout(() => colEl(cols[0].id)?.scrollIntoView({ behavior: "smooth", inline: "start" }), 50);
+}
 $("#edCancel").onclick = () => dlgEdit.close();
 $("#edDelete").onclick = () => {
   if (!confirm(`Delete the column “${editing.title}”?`)) return;
